@@ -492,7 +492,7 @@ public:
   void transceiver_ptt (bool);
   void transceiver_audio (bool);
   void transceiver_tune (bool);
-  void transceiver_period (double);
+  void transceiver_period (double, bool = false);
   void transceiver_blocksize (qint32);
   void transceiver_modulator_start (QString, unsigned, double, double, double, bool, bool, double, double);
   void transceiver_modulator_stop (bool);
@@ -1145,9 +1145,9 @@ void Configuration::transceiver_tune (bool on)
   m_->transceiver_tune (on);
 }
 
-void Configuration::transceiver_period (double period)
+void Configuration::transceiver_period (double period, bool force)
 {
-  m_->transceiver_period (period);
+  m_->transceiver_period (period, force);
 }
 
 void Configuration::transceiver_blocksize (qint32 blocksize)
@@ -4096,11 +4096,14 @@ void Configuration::impl::transceiver_tune (bool on)
   Q_EMIT set_transceiver (cached_rig_state_, ++transceiver_command_number_);
 }
 
-void Configuration::impl::transceiver_period (double period)
+void Configuration::impl::transceiver_period (double period, bool force)
 {
   cached_rig_state_.online (true);
   set_cached_mode ();
-  if (cached_rig_state_.period() != period)
+  // force bypasses the de-dup so a caller can re-assert the period even when
+  // the cache already holds it but the rig never actually applied it (e.g. a
+  // period set that was emitted while the TCI rig was still offline).
+  if (force || cached_rig_state_.period() != period)
   {
     cached_rig_state_.period (period);
     Q_EMIT set_transceiver (cached_rig_state_, ++transceiver_command_number_);
