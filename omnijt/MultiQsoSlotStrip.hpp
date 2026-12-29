@@ -21,6 +21,7 @@ class QHBoxLayout;
 class QTimer;
 class QDragEnterEvent;
 class QDragMoveEvent;
+class QEvent;
 class QDropEvent;
 
 namespace omnijt {
@@ -65,6 +66,7 @@ Q_SIGNALS:
 
 protected:
   bool eventFilter (QObject * watched, QEvent * event) override;
+  void changeEvent (QEvent * event) override;
   void dragEnterEvent (QDragEnterEvent * event) override;
   void dropEvent (QDropEvent * event) override;
 
@@ -86,6 +88,7 @@ private:
   void refreshVisibility ();
   void showCardMenu (int slot, QPoint const& globalPos);
   int slotForWidget (QObject * w) const;
+  bool darkTheme () const;
 
   QFrame * headerBox_ = nullptr;
   QLabel * headerLabel_ = nullptr;
@@ -122,6 +125,11 @@ private:
   int flashChip_ = -1;
   QTimer * chipTimer_ = nullptr;
   bool frozen_ = false;
+  std::vector<QsoSlot> lastSlots_;
+  std::string lastCq_;
+  bool hasSlots_ = false;
+  bool cardsDark_ = false;
+  bool refreshingTheme_ = false;
 };
 
 } // namespace omnijt

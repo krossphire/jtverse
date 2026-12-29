@@ -3,6 +3,8 @@
 #include "MultiQsoSlotStrip.hpp"
 
 #include <QDateTime>
+#include <QEvent>
+#include <QPalette>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QHBoxLayout>
@@ -523,8 +525,35 @@ void MultiQsoSlotStrip::dropEvent (QDropEvent * event)
 
 // ---------------------------------------------------------------- slots
 
+bool MultiQsoSlotStrip::darkTheme () const
+{
+  // Follows both a dark palette and the WSJT-Z dark-mode stylesheet.
+  return palette ().color (QPalette::Window).lightness () < 128;
+}
+
+void MultiQsoSlotStrip::changeEvent (QEvent * event)
+{
+  QFrame::changeEvent (event);
+  if (!refreshingTheme_ && hasSlots_
+      && (event->type () == QEvent::PaletteChange || event->type () == QEvent::StyleChange))
+    {
+      if (cardsDark_ != darkTheme ())
+        {
+          refreshingTheme_ = true;
+          auto const saved = lastSlots_;
+          auto const cq = lastCq_;
+          updateSlots (saved, cq);
+          refreshingTheme_ = false;
+        }
+    }
+}
+
 void MultiQsoSlotStrip::updateSlots (std::vector<QsoSlot> const& qsoSlots, std::string const& cqMessage)
 {
+  lastSlots_ = qsoSlots;
+  lastCq_ = cqMessage;
+  hasSlots_ = true;
+  cardsDark_ = darkTheme ();
   for (int i = 0; i < slotCount_ && i < 3; ++i)
     {
       if (static_cast<size_t> (i) < qsoSlots.size ())
@@ -544,6 +573,15 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
 {
   auto& c = cards_[index];
   c.frame->setProperty ("paused", slot.paused);
+  bool const manual = !slot.isEmpty () && slot.pinned;
+  bool const darkManual = manual && darkTheme ();
+  QString tip = tr ("Right-click to drop or pause this QSO. Drag a decode here to put that station in this slot.");
+  if (manual) tip.prepend (tr ("Manual pick, won't be bumped") + QStringLiteral ("\n"));
+  c.frame->setToolTip (tip);
+  for (auto * child : c.frame->findChildren<QLabel *> ())
+    {
+      child->setToolTip (manual ? tip : QString {});
+    }
 
   if (slot.isEmpty ())
     {
@@ -581,19 +619,33 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   QString bgCol = isLogged ? QStringLiteral ("#e8f5e9") : QStringLiteral ("#ffffff");
   if (slot.paused) bgCol = QStringLiteral ("#fff8e1");
 
-  c.frame->setStyleSheet (QStringLiteral (
-    "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }").arg (bgCol, borderCol));
+  QString frameStyle;
+  if (manual)
+    {
+      // Manual pick: soft blue card with a solid 3 px blue bar on the left edge.
+      // Logged/DXCC borders and the DUPE and PAUSED tags stay as they are.
+      bgCol = darkManual ? QStringLiteral ("#1c3652") : QStringLiteral ("#dcebfa");
+      frameStyle = QStringLiteral (
+        "QFrame { background-color: %1; border: 1px solid %2; border-left: 3px solid %3; border-radius: 3px; }")
+        .arg (bgCol, borderCol, darkManual ? QStringLiteral ("#4da6ff") : QStringLiteral ("#1565c0"));
+    }
+  else
+    {
+      frameStyle = QStringLiteral (
+        "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }").arg (bgCol, borderCol);
+    }
+  if (c.frame->styleSheet () != frameStyle) c.frame->setStyleSheet (frameStyle);
 
   QString callText = esc (QString::fromStdString (slot.call));
   if (isLogged) callText = QStringLiteral ("&#10004; ") + callText;
-  if (slot.pinned) callText += QStringLiteral (" <span style='color:#0d47a1;'>[PIN]</span>");
   if (slot.neededDxcc) callText += QStringLiteral (" [DXCC]");
   else if (slot.neededDxccOnBand) callText += QStringLiteral (" [Bnd]");
   if (slot.manualDupe) callText += QStringLiteral (" <span style='background-color:#c62828; color:#ffffff;'>&nbsp;DUPE&nbsp;</span>");
   if (slot.paused) callText += QStringLiteral (" <span style='background-color:#b26a00; color:#ffffff;'>&nbsp;PAUSED&nbsp;</span>");
   c.callLabel->setText (callText);
   c.callLabel->setStyleSheet (QStringLiteral (
-    "QLabel { font-weight: bold; font-size: 11px; color: #111111; border: none; background: transparent; }"));
+    "QLabel { font-weight: bold; font-size: 11px; color: %1; border: none; background: transparent; }")
+    .arg (darkManual ? QStringLiteral ("#f2f5f8") : QStringLiteral ("#111111")));
 
   bool const isEven = (slot.txParity == 0);
   c.parityLabel->setText (isEven ? QStringLiteral ("EVEN") : QStringLiteral ("ODD"));
@@ -612,7 +664,8 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
     }
   c.metaLabel->setText (meta);
   c.metaLabel->setStyleSheet (QStringLiteral (
-    "QLabel { font-size: 10px; color: #333333; border: none; background: transparent; }"));
+    "QLabel { font-size: 10px; color: %1; border: none; background: transparent; }")
+    .arg (darkManual ? QStringLiteral ("#dce4ec") : QStringLiteral ("#333333")));
 
   int const stepNum = static_cast<int> (slot.step); // 1..5
   for (int s = 0; s < 5; ++s)
@@ -657,7 +710,8 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
     }
   c.txLabel->setText (txText);
   c.txLabel->setStyleSheet (QStringLiteral (
-    "QLabel { font-family: monospace; font-size: 10px; color: #111111; border: none; background: transparent; }"));
+    "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
+    .arg (darkManual ? QStringLiteral ("#f2f5f8") : QStringLiteral ("#111111")));
 }
 
 } // namespace omnijt
