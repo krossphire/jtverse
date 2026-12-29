@@ -434,7 +434,12 @@ void MultiQsoSequencer::setMyStation (std::string const& myCall,
 
 void MultiQsoSequencer::setMaxQsos (int maxQsos)
 {
-  maxQsos_ = std::max (1, std::min (3, maxQsos));
+  int const next = std::max (1, std::min (3, maxQsos));
+  if (singleUsed_ && next != maxQsos_)
+    {
+      clearSingle ();
+    }
+  maxQsos_ = next;
   slots_.resize (static_cast<size_t> (maxQsos_));
   for (int i = 0; i < maxQsos_; ++i)
     {
@@ -875,6 +880,11 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               completedNow = true;
             }
 
+          if (singleBridge_ && completedNow)
+            {
+              s.step = QsoStep::RR73;
+              break;
+            }
           if (completedNow)
             {
               CompletedQso q;
@@ -917,6 +927,28 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       if (slotAdvanced[static_cast<size_t> (i)]) continue;
       if (s.paused) continue;   // alpha4: paused slots are not counted toward the retry limit
 
+      if (singleBridge_)
+        {
+          if (s.pinned || s.paused) continue;
+          if (singleTxCount_ < 3)
+            {
+              s.tries = singleTxCount_ + 1;
+              continue;
+            }
+          SequencerEventInfo ev;
+          ev.type = "abandon";
+          ev.slot = i;
+          ev.call = s.call;
+          ev.reason = "single QSO: no reply after 3 tries";
+          ev.retries = singleTxCount_;
+          ev.txParity = s.txParity;
+          result.droppedCalls.push_back (s.call);
+          emitEvent (ev);
+          singleCooldown_[normalizeCall (s.call)] = nowUtcSec + 600;
+          s = QsoSlot {};
+          s.index = i;
+          continue;
+        }
       if (s.tries >= maxTries_)
         {
           result.droppedCalls.push_back (s.call);
@@ -983,6 +1015,15 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       // candidate list, so they can neither be picked nor bumped in.
       if (isDupe (d, from, band, mode, nowUtcSec)) continue;
       if (isCallActive (from)) continue;
+      if (singleBridge_)
+        {
+          auto cooldown = singleCooldown_.find (normalizeCall (from));
+          if (cooldown != singleCooldown_.end ())
+            {
+              if (nowUtcSec < cooldown->second) continue;
+              singleCooldown_.erase (cooldown);
+            }
+        }
       if (priority_.blocklist.count (from) > 0 || priority_.blocklist.count (normalizeCall (d.fromCall)) > 0) continue;
       if (!seenInPeriod.insert (from).second) continue;
 
@@ -1087,6 +1128,167 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 
   result.qsoSlots = slots_;
   return result;
+}
+
+void MultiQsoSequencer::clearSingle ()
+{
+  if (!slots_.empty ())
+    {
+      slots_[0] = QsoSlot {};
+      slots_[0].index = 0;
+    }
+  singleTxCount_ = 0;
+  singleUsed_ = false;
+}
+
+void MultiQsoSequencer::noteSingleTransmission (std::string const& call)
+{
+  if (maxQsos_ != 1 || slots_.empty () || slots_[0].isEmpty ()) return;
+  if (normalizeCall (slots_[0].call) == normalizeCall (call))
+    {
+      ++singleTxCount_;
+      slots_[0].tries = singleTxCount_;
+      SequencerEventInfo ev;
+      ev.type = "retry";
+      ev.slot = 0;
+      ev.call = slots_[0].call;
+      ev.reason = "single QSO: transmission " + std::to_string (singleTxCount_) + "/3";
+      ev.retries = singleTxCount_;
+      ev.txParity = slots_[0].txParity;
+      // Only report repeats; the first transmission is the initial attempt.
+      if (singleTxCount_ > 1) emitEvent (ev);
+    }
+}
+
+void MultiQsoSequencer::pinSingle (std::string const& call)
+{
+  if (maxQsos_ != 1 || slots_.empty ()) return;
+  std::string const c = normalizeCall (call);
+  if (c.empty ()) return;
+  singleUsed_ = true;
+  auto& s = slots_[0];
+  if (s.isEmpty () || normalizeCall (s.call) != c)
+    {
+      s = QsoSlot {};
+      s.call = c;
+      s.step = QsoStep::Grid;
+      s.tries = 0;
+      singleTxCount_ = 0;
+    }
+  s.pinned = true;
+}
+
+SingleDecision MultiQsoSequencer::processSingle (std::vector<DecodedInput> const& decodes,
+                                                 SingleQsoState const& state,
+                                                 int rxPeriodParity, int64_t nowUtcSec,
+                                                 std::string const& band, std::string const& mode)
+{
+  SingleDecision out;
+  if (maxQsos_ != 1 || slots_.empty ()) return out;
+  singleUsed_ = true;
+  auto& s = slots_[0];
+  std::string const current = normalizeCall (state.call);
+  if (current.empty ())
+    {
+      s = QsoSlot {};
+      singleTxCount_ = 0;
+    }
+  else
+    {
+      if (s.isEmpty () || normalizeCall (s.call) != current)
+        {
+          // Already selected outside this bridge. Treat it as the operator's QSO.
+          s = QsoSlot {};
+          s.call = current;
+          s.step = state.step == QsoStep::Empty ? QsoStep::Grid : state.step;
+          s.pinned = true;
+          s.txParity = rxPeriodParity == 0 ? 1 : 0;
+          singleTxCount_ = 0;
+        }
+      if (state.manual) s.pinned = true;
+      if (state.step != QsoStep::Empty && static_cast<int> (state.step) > static_cast<int> (s.step))
+        {
+          // Stock sequencing already advanced. Restart the attempt count at the new step.
+          QsoStep next = state.step == QsoStep::Logged ? QsoStep::RR73 : state.step;
+          s.step = next;
+          singleTxCount_ = 0;
+        }
+    }
+
+  std::vector<DecodedInput> feed = decodes;
+  SingleDecision captured;
+  QsoStep const beforeStep = s.step;
+  auto const savedCallback = eventCb_;
+  eventCb_ = [&] (SequencerEventInfo const& original) {
+    SequencerEventInfo ev = original;
+    if (ev.type == "pick" || ev.type == "bump")
+      {
+        captured.action = ev.type == "bump" ? SingleAction::Bump : SingleAction::Pick;
+        captured.call = ev.call;
+        captured.previous = ev.other;
+        ev.reason = "single QSO: " + ev.reason;
+      }
+    if (savedCallback) savedCallback (ev);
+  };
+
+  // A station that advanced over the air resets the actual-transmission count.
+  if (!current.empty ())
+    {
+      for (auto const& d : feed)
+        {
+          if (normalizeCall (d.fromCall) != current || normalizeCall (d.toCall) != normalizeCall (myCall_)) continue;
+          bool progress = false;
+          if (d.kind == MessageKind::Report && (beforeStep == QsoStep::Grid || beforeStep == QsoStep::Report))
+            progress = beforeStep != QsoStep::RReport;
+          else if (d.kind == MessageKind::RReport && beforeStep != QsoStep::RR73)
+            progress = true;
+          else if ((d.kind == MessageKind::RR73 || d.kind == MessageKind::RRR || d.kind == MessageKind::SeventyThree)
+                   && beforeStep != QsoStep::RR73)
+            progress = true;
+          if (progress)
+            {
+              singleTxCount_ = 0;
+              break;
+            }
+        }
+    }
+
+  singleBridge_ = true;
+  PeriodResult res = processPeriod (feed, rxPeriodParity, nowUtcSec, band, mode);
+  singleBridge_ = false;
+  eventCb_ = savedCallback;
+
+  if (!res.bumpedCalls.empty ())
+    {
+      for (auto const& c : res.bumpedCalls) singleCooldown_[normalizeCall (c)] = nowUtcSec + 600;
+    }
+  if (captured.action == SingleAction::Pick || captured.action == SingleAction::Bump)
+    {
+      out = captured;
+      singleTxCount_ = 0;
+      slots_[0].tries = 0;
+      for (size_t i = 0; i < decodes.size (); ++i)
+        {
+          if (normalizeCall (decodes[i].fromCall) != normalizeCall (out.call)) continue;
+          auto const& d = decodes[i];
+          bool usable = mode_ == SequencerMode::Hunt
+            ? d.kind == MessageKind::CQ
+            : (normalizeCall (d.toCall) == normalizeCall (myCall_)
+               && (d.kind == MessageKind::Grid || d.kind == MessageKind::Report || d.kind == MessageKind::RReport));
+          if (usable)
+            {
+              out.decodeIndex = static_cast<int> (i);
+              break;
+            }
+        }
+    }
+  else if (!res.droppedCalls.empty ())
+    {
+      out.action = SingleAction::Drop;
+      out.previous = res.droppedCalls.front ();
+      singleTxCount_ = 0;
+    }
+  return out;
 }
 
 } // namespace omnijt

@@ -82,8 +82,8 @@ namespace omnijt
   enum class TxGateDecision
   {
     StockSingleStream,      // Max QSOs == 1 -> normal stock WSJT-Z single-stream TX
-    AllowMultiStream,       // Max QSOs 2..3, dummyLoadTestMode ON, !clipFallback, !OMNIJT_RX_ONLY
-    BlockedMultiStreamLock, // Max QSOs > 1, dummyLoadTestMode OFF (or OMNIJT_RX_ONLY) -> block TX
+    AllowMultiStream,       // Max QSOs 2..3, !clipFallback, !OMNIJT_RX_ONLY (normal or dummy-load mode)
+    BlockedMultiStreamLock, // OMNIJT_RX_ONLY or more than 3 streams -> block TX
     BlockedClipFallback     // Digital clip occurred earlier in session -> forced 1-stream fallback
   };
 

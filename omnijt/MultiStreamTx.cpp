@@ -118,10 +118,11 @@ namespace omnijt
       {
         return TxGateDecision::BlockedClipFallback;
       }
-    if (!dummyLoadTestMode)
+    if (maxQsos > MultiStreamTx::kMaxStreams)
       {
         return TxGateDecision::BlockedMultiStreamLock;
       }
+    // alpha8: normal on-air multi-stream TX; dummy-load mode is only a bench option.
     return TxGateDecision::AllowMultiStream;
   }
 

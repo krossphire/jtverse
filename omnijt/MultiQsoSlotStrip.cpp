@@ -1,6 +1,7 @@
 // JTverse, GPL-3, derived from WSJT-X/WSJT-Z
 
 #include "MultiQsoSlotStrip.hpp"
+#include "Theme.hpp"
 
 #include <QDateTime>
 #include <QEvent>
@@ -68,14 +69,28 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
 
   headerLabel_ = new QLabel (headerBox_);
   headerLabel_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
-  hb->addWidget (headerLabel_);
+  auto * titleRow = new QHBoxLayout ();
+  titleRow->setContentsMargins (0, 0, 0, 0);
+  titleRow->setSpacing (6);
+  titleRow->addWidget (headerLabel_);
+  multiTxLabel_ = new QLabel (headerBox_);
+  multiTxLabel_->setObjectName (QStringLiteral ("jtMultiTxIndicator"));
+  multiTxLabel_->setTextFormat (Qt::PlainText);
+  multiTxLabel_->setAlignment (Qt::AlignCenter);
+  multiTxLabel_->setStyleSheet (QStringLiteral (
+    "#jtMultiTxIndicator { background-color: #8e241f; color: #ffffff; font-weight: bold; "
+    "font-size: 10px; padding: 0px 4px; border: 1px solid #ffffff; border-radius: 2px; }"));
+  multiTxLabel_->hide ();
+  titleRow->addWidget (multiTxLabel_);
+  titleRow->addStretch (1);
+  hb->addLayout (titleRow);
   statusLabel_ = new QLabel (headerBox_);
   hb->addWidget (statusLabel_);
 
   txReadoutLabel_ = new QLabel (headerBox_);
   txReadoutLabel_->setTextFormat (Qt::PlainText);
   txReadoutLabel_->setStyleSheet (QStringLiteral (
-    "QLabel { font-family: monospace; font-size: 9px; color: #333333; }"));
+    "QLabel { font-family: monospace; font-size: 9px; background: transparent; color: #333333; }"));
   txReadoutLabel_->setVisible (false);
   hb->addWidget (txReadoutLabel_);
   for (int i = 0; i < 4; ++i)
@@ -141,11 +156,15 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   rr->setContentsMargins (0, 0, 0, 0);
   rr->setSpacing (4);
   recentTitle_ = new QLabel (QStringLiteral ("Recent:"), recentRow_);
-  recentTitle_->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: #555555; }"));
+  recentTitle_->setObjectName (QStringLiteral ("jtRecentTitle"));
   rr->addWidget (recentTitle_);
+  recentEmpty_ = new QLabel (tr ("No QSOs yet this session"), recentRow_);
+  recentEmpty_->setObjectName (QStringLiteral ("jtRecentEmpty"));
+  rr->addWidget (recentEmpty_);
   for (int i = 0; i < 6; ++i)
     {
       auto * chip = new QLabel (recentRow_);
+      chip->setObjectName (QStringLiteral ("jtRecentChip%1").arg (i));
       chip->setTextFormat (Qt::RichText);
       chip->setFixedHeight (20);
       chip->setCursor (Qt::PointingHandCursor);
@@ -155,7 +174,7 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
     }
   rr->addStretch (1);
   sessionLabel_ = new QLabel (recentRow_);
-  sessionLabel_->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; color: #333333; }"));
+  sessionLabel_->setObjectName (QStringLiteral ("jtSessionLabel"));
   rr->addWidget (sessionLabel_);
   outer->addWidget (recentRow_);
 
@@ -174,6 +193,13 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   refreshHeader ();
   refreshAlerts ();
   refreshRecent ();
+  for (int i = 0; i < 3; ++i)
+    {
+      QsoSlot empty;
+      empty.index = i;
+      applyCardState (i, empty, {});
+    }
+  themeKey_ = themeOf (this).background;
   setSlotCount (1);
 }
 
@@ -304,6 +330,21 @@ void MultiQsoSlotStrip::setTxReadout (int streams, double perStreamRelDb, double
   refreshHeader ();
 }
 
+void MultiQsoSlotStrip::setMultiTxIndicator (int streams)
+{
+  if (!multiTxLabel_) return;
+  if (streams > 1)
+    {
+      QString const text = QStringLiteral ("MULTI-TX %1").arg (streams);
+      if (multiTxLabel_->text () != text) multiTxLabel_->setText (text);
+      if (multiTxLabel_->isHidden ()) multiTxLabel_->show ();
+    }
+  else if (!multiTxLabel_->isHidden ())
+    {
+      multiTxLabel_->hide ();
+    }
+}
+
 void MultiQsoSlotStrip::setUseMiles (bool miles)
 {
   useMiles_ = miles;
@@ -361,6 +402,13 @@ void MultiQsoSlotStrip::refreshHeader ()
           txReadoutLabel_->setVisible (true);
         }
     }
+  if (txReadoutLabel_)
+    {
+      Theme const th = themeOf (this);
+      txReadoutLabel_->setStyleSheet (QStringLiteral (
+        "QLabel { font-family: monospace; font-size: 9px; background: transparent; color: %1; }")
+        .arg (flashing_ ? QStringLiteral ("#ffffff") : th.text));
+    }
   refreshAlerts ();
 }
 
@@ -386,16 +434,17 @@ void MultiQsoSlotStrip::postAlert (AlertLevel level, QString const& text, int64_
 
 void MultiQsoSlotStrip::refreshAlerts ()
 {
+  Theme const th = themeOf (this);
   int64_t const now = QDateTime::currentSecsSinceEpoch ();
   QString const titleStyle = flashing_
     ? QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: #ffffff; background: transparent; }")
-    : QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: palette(windowText); background: transparent; }");
+    : QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: %1; background: transparent; }").arg (th.text);
   headerLabel_->setStyleSheet (titleStyle);
   statusLabel_->setStyleSheet (flashing_
     ? QStringLiteral ("QLabel { font-size: 9px; color: #ffffff; background: transparent; }")
-    : QStringLiteral ("QLabel { font-size: 9px; color: #555555; background: transparent; }"));
+    : QStringLiteral ("QLabel { font-size: 9px; color: %1; background: transparent; }").arg (th.secondary));
   headerBox_->setStyleSheet (flashing_
-    ? QStringLiteral ("QFrame { background-color: #c62828; border-radius: 3px; }")
+    ? QStringLiteral ("QFrame { background-color: #b71c1c; border-radius: 3px; }")
     : QStringLiteral ("QFrame { background-color: transparent; }"));
 
   int shown = 0;
@@ -417,6 +466,14 @@ void MultiQsoSlotStrip::refreshAlerts ()
     {
       alertLabels_[i]->clear ();
       alertLabels_[i]->setVisible (false);
+    }
+
+  if (txReadoutLabel_)
+    {
+      QString const style = QStringLiteral (
+        "QLabel { font-family: monospace; font-size: 9px; background: transparent; border: none; color: %1; }")
+        .arg (flashing_ ? QStringLiteral ("#ffffff") : th.text);
+      if (txReadoutLabel_->styleSheet () != style) txReadoutLabel_->setStyleSheet (style);
     }
 
   QString tip = tr ("Session alerts (newest first)");
@@ -445,23 +502,29 @@ void MultiQsoSlotStrip::setNext (QString const& call, bool cycleWait, int txPari
   nextCall_ = call;
   nextCycle_ = cycleWait;
   nextParity_ = txParity;
+  Theme const th = themeOf (this);
   if (call.isEmpty ())
     {
       nextLabel_->setText (QStringLiteral ("Next: -"));
       nextFrame_->setStyleSheet (QStringLiteral (
-        "QFrame { background-color: #f4f4f4; border: 1px dashed #c0c0c0; border-radius: 3px; }"
-        "QLabel { border: none; background: transparent; font-size: 10px; color: #999999; }"));
+        "QFrame { background-color: %1; border: 1px dashed %2; border-radius: 3px; }"
+        "QLabel { border: none; background: transparent; font-size: 10px; color: %3; }")
+        .arg (th.dark ? th.chip : QStringLiteral ("#f4f4f4"),
+              th.dark ? th.border : QStringLiteral ("#c0c0c0"), th.detail));
     }
   else
     {
       QString t = QStringLiteral ("Next: %1").arg (call);
       if (cycleWait) t += QStringLiteral ("\nwaiting for %1").arg (txParity == 0 ? QStringLiteral ("even") : QStringLiteral ("odd"));
       nextLabel_->setText (t);
-      nextFrame_->setStyleSheet (cycleWait
-        ? QStringLiteral ("QFrame { background-color: #fff8e1; border: 1px solid #b26a00; border-radius: 3px; }"
-                          "QLabel { border: none; background: transparent; font-size: 10px; font-weight: bold; color: #7a4a00; }")
-        : QStringLiteral ("QFrame { background-color: #e3f2fd; border: 1px solid #1976d2; border-radius: 3px; }"
-                          "QLabel { border: none; background: transparent; font-size: 10px; font-weight: bold; color: #0d47a1; }"));
+      QString const bg = cycleWait ? th.pausedBg : th.nextBg;
+      QString const fg = cycleWait ? th.attention : th.nextText;
+      QString const border = cycleWait ? (th.dark ? QStringLiteral ("#c99a3b") : QStringLiteral ("#b26a00"))
+                                       : QStringLiteral ("#1976d2");
+      nextFrame_->setStyleSheet (QStringLiteral (
+        "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }"
+        "QLabel { border: none; background: transparent; font-size: 10px; font-weight: bold; color: %3; }")
+        .arg (bg, border, fg));
     }
 }
 
@@ -492,37 +555,52 @@ void MultiQsoSlotStrip::flashRecentChip (QString const& call)
 
 void MultiQsoSlotStrip::refreshRecent ()
 {
+  Theme const th = themeOf (this);
+  recentTitle_->setStyleSheet (QStringLiteral (
+    "QLabel { font-size: 10px; font-weight: bold; background: transparent; border: none; color: %1; }").arg (th.secondary));
+  QString const secondary = QStringLiteral (
+    "QLabel { font-size: 10px; background: transparent; border: none; color: %1; }").arg (th.secondary);
+  sessionLabel_->setStyleSheet (secondary);
+  recentEmpty_->setStyleSheet (secondary);
+
   auto const chips = recent_.chips (recentCount_);
+  recentEmpty_->setVisible (chips.empty ());
   for (int i = 0; i < 6; ++i)
     {
       auto * chip = chips_[i];
-      if (i >= recentCount_) { chip->setVisible (false); continue; }
-      chip->setVisible (true);
-      if (static_cast<size_t> (i) >= chips.size ())
+      if (i >= recentCount_ || static_cast<size_t> (i) >= chips.size ())
         {
-          chip->setText (QStringLiteral ("<span style='color:#aaaaaa'>-</span>"));
-          chip->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; border: 1px dashed #d0d0d0; border-radius: 3px; padding: 1px 5px; background: #f7f7f7; }"));
+          chip->clear ();
           chip->setToolTip (QString {});
           chip->setProperty ("call", QString {});
+          chip->setVisible (false);
           continue;
         }
+      chip->setVisible (true);
       auto const& e = chips[static_cast<size_t> (i)];
-      QString t = QStringLiteral ("<b>%1</b> %2 %3").arg (esc (QString::fromStdString (e.call)),
-                                                       esc (QString::fromStdString (e.band)),
-                                                       QString::fromStdString (utcHhMm (e.timeUtcSec)));
-      auto badge = [] (char const * text, char const * bg) {
-        return QStringLiteral (" <span style='background-color:%1; color:#ffffff;'>&nbsp;%2&nbsp;</span>").arg (QLatin1String (bg), QLatin1String (text));
+      bool const flash = (i == flashChip_);
+      QString t = QStringLiteral ("<b style='color:%1'>%2</b> <span style='color:%3'>%4 %5</span>")
+                    .arg (th.text, esc (QString::fromStdString (e.call)), th.detail,
+                          esc (QString::fromStdString (e.band)),
+                          QString::fromStdString (utcHhMm (e.timeUtcSec)));
+      auto badge = [&th] (char const * text, QString const& bg) {
+        return QStringLiteral (" <span style='background-color:%1; color:%2;'>&nbsp;%3&nbsp;</span>")
+                 .arg (bg, th.badgeText, QLatin1String (text));
       };
       // Same colors as the slot cards: needed DXCC red border (#c62828), band blue.
-      if (e.newDxcc) t += badge ("NEW DXCC", "#c62828");
-      else if (e.newBand) t += badge ("NEW BAND", "#4a6fa5");
-      if (e.newCall) t += badge ("NEW CALL", "#2e7d32");
-      if (e.simulated) t += badge ("SIM", "#757575");
+      if (e.newDxcc) t += badge ("NEW DXCC", th.dxccBadge);
+      else if (e.newBand) t += badge ("NEW BAND", th.bandBadge);
+      if (e.newCall) t += badge ("NEW CALL", th.callBadge);
+      if (e.simulated) t += badge ("SIM", th.simBadge);
       chip->setText (t);
-      bool const flash = (i == flashChip_);
-      chip->setStyleSheet (flash
-        ? QStringLiteral ("QLabel { font-size: 10px; border: 2px solid #c62828; border-radius: 3px; padding: 0px 4px; background: #ffcdd2; }")
-        : QStringLiteral ("QLabel { font-size: 10px; border: 1px solid #b0b0b0; border-radius: 3px; padding: 1px 5px; background: #ffffff; }"));
+      QString const style = QStringLiteral (
+        "QLabel { font-size: 10px; border: %1px solid %2; border-radius: 3px; padding: %3; "
+        "background-color: %4; color: %5; }")
+        .arg (flash ? 2 : 1)
+        .arg (flash ? th.flashBorder : th.border,
+              flash ? QStringLiteral ("0px 4px") : QStringLiteral ("1px 5px"),
+              flash ? th.flashBg : th.chip, th.text);
+      if (chip->styleSheet () != style) chip->setStyleSheet (style);
       QString tip = QString::fromStdString (e.call);
       if (!e.country.empty ()) tip += QStringLiteral ("  ") + QString::fromStdString (e.country);
       if (!e.grid.empty ()) tip += QStringLiteral ("\nGrid: ") + QString::fromStdString (e.grid);
@@ -634,21 +712,39 @@ void MultiQsoSlotStrip::dropEvent (QDropEvent * event)
 bool MultiQsoSlotStrip::darkTheme () const
 {
   // Follows both a dark palette and the WSJT-Z dark-mode stylesheet.
-  return palette ().color (QPalette::Window).lightness () < 128;
+  return isDarkTheme (this);
 }
 
 void MultiQsoSlotStrip::changeEvent (QEvent * event)
 {
   QFrame::changeEvent (event);
-  if (!refreshingTheme_ && hasSlots_
-      && (event->type () == QEvent::PaletteChange || event->type () == QEvent::StyleChange))
+  if (!refreshingTheme_
+      && (event->type () == QEvent::PaletteChange || event->type () == QEvent::StyleChange
+          || event->type () == QEvent::ApplicationPaletteChange))
     {
-      if (cardsDark_ != darkTheme ())
+      QString const key = themeOf (this).background;
+      if (themeKey_ != key)
         {
           refreshingTheme_ = true;
-          auto const saved = lastSlots_;
-          auto const cq = lastCq_;
-          updateSlots (saved, cq);
+          themeKey_ = key;
+          if (hasSlots_)
+            {
+              auto const saved = lastSlots_;
+              auto const cq = lastCq_;
+              updateSlots (saved, cq);
+            }
+          else
+            {
+              for (int i = 0; i < 3; ++i)
+                {
+                  QsoSlot empty;
+                  empty.index = i;
+                  applyCardState (i, empty, {});
+                }
+            }
+          setNext (nextCall_, nextCycle_, nextParity_);
+          refreshHeader ();
+          refreshRecent ();
           refreshingTheme_ = false;
         }
     }
@@ -659,7 +755,6 @@ void MultiQsoSlotStrip::updateSlots (std::vector<QsoSlot> const& qsoSlots, std::
   lastSlots_ = qsoSlots;
   lastCq_ = cqMessage;
   hasSlots_ = true;
-  cardsDark_ = darkTheme ();
   for (int i = 0; i < slotCount_ && i < 3; ++i)
     {
       if (static_cast<size_t> (i) < qsoSlots.size ())
@@ -678,6 +773,7 @@ void MultiQsoSlotStrip::updateSlots (std::vector<QsoSlot> const& qsoSlots, std::
 void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::string const& cqMessage)
 {
   auto& c = cards_[index];
+  Theme const th = themeOf (this);
   c.frame->setProperty ("paused", slot.paused);
   bool const manual = !slot.isEmpty () && slot.pinned;
   bool const darkManual = manual && darkTheme ();
@@ -692,19 +788,24 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   if (slot.isEmpty ())
     {
       c.frame->setStyleSheet (QStringLiteral (
-        "QFrame { background-color: #ececec; border: 1px solid #c0c0c0; border-radius: 3px; }"));
+        "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }")
+        .arg (th.dark ? th.background : QStringLiteral ("#ececec"),
+              th.dark ? th.border : QStringLiteral ("#c0c0c0")));
       c.callLabel->setText (QStringLiteral ("Slot %1: Waiting").arg (index + 1));
-      c.callLabel->setStyleSheet (QStringLiteral ("QLabel { font-weight: bold; font-size: 11px; color: #777777; border: none; background: transparent; }"));
+      c.callLabel->setStyleSheet (QStringLiteral (
+        "QLabel { font-weight: bold; font-size: 11px; color: %1; border: none; background: transparent; }").arg (th.secondary));
       c.parityLabel->setText (QStringLiteral ("--"));
       c.parityLabel->setStyleSheet (QStringLiteral (
         "QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; "
-        "background-color: #d4d4d4; color: #777777; border: none; }"));
+        "background-color: %1; color: %2; border: none; }").arg (th.step, th.detail));
       c.metaLabel->setText (QString {});
-      c.metaLabel->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; color: #777777; border: none; background: transparent; }"));
-      for (int s = 0; s < 5; ++s)
+      c.metaLabel->setStyleSheet (QStringLiteral (
+        "QLabel { font-size: 10px; color: %1; border: none; background: transparent; }").arg (th.secondary));
+      for (int k = 0; k < 5; ++k)
         {
-          c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: #d8d8d8; color: #888888; border: none; }"));
+          c.stepLabels[k]->setStyleSheet (QStringLiteral (
+            "QLabel { font-size: 9px; border-radius: 2px; background-color: %1; color: %2; border: none; }")
+            .arg (th.step, th.detail));
         }
       if (index == 0 && !cqMessage.empty ())
         {
@@ -715,15 +816,21 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
           c.txLabel->setText (QStringLiteral ("Waiting for caller..."));
         }
       c.txLabel->setStyleSheet (QStringLiteral (
-        "QLabel { font-family: monospace; font-size: 10px; color: #777777; border: none; background: transparent; }"));
+        "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
+        .arg (th.secondary));
       return;
     }
 
   bool const isLogged = (slot.step == QsoStep::Logged);
   QString borderCol = isLogged ? QStringLiteral ("#2e7d32")
                     : (slot.neededDxcc ? QStringLiteral ("#c62828") : QStringLiteral ("#4a6fa5"));
-  QString bgCol = isLogged ? QStringLiteral ("#e8f5e9") : QStringLiteral ("#ffffff");
-  if (slot.paused) bgCol = QStringLiteral ("#fff8e1");
+  QString bgCol = isLogged ? th.loggedBg : th.chip;
+  if (slot.paused) bgCol = th.pausedBg;
+  if (th.dark)
+    {
+      borderCol = isLogged ? QStringLiteral ("#66bb6a")
+                : (slot.neededDxcc ? QStringLiteral ("#ef5350") : QStringLiteral ("#5c8dcc"));
+    }
 
   QString frameStyle;
   if (manual)
@@ -747,17 +854,17 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   if (slot.neededDxcc) callText += QStringLiteral (" [DXCC]");
   else if (slot.neededDxccOnBand) callText += QStringLiteral (" [Bnd]");
   if (slot.manualDupe) callText += QStringLiteral (" <span style='background-color:#c62828; color:#ffffff;'>&nbsp;DUPE&nbsp;</span>");
-  if (slot.paused) callText += QStringLiteral (" <span style='background-color:#b26a00; color:#ffffff;'>&nbsp;PAUSED&nbsp;</span>");
+  if (slot.paused) callText += QStringLiteral (" <span style='background-color:#8a4f00; color:#ffffff;'>&nbsp;PAUSED&nbsp;</span>");
   c.callLabel->setText (callText);
   c.callLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-weight: bold; font-size: 11px; color: %1; border: none; background: transparent; }")
-    .arg (darkManual ? QStringLiteral ("#f2f5f8") : QStringLiteral ("#111111")));
+    .arg (th.text));
 
   bool const isEven = (slot.txParity == 0);
   c.parityLabel->setText (isEven ? QStringLiteral ("EVEN") : QStringLiteral ("ODD"));
   c.parityLabel->setStyleSheet (isEven
-    ? QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #1976d2; color: #ffffff; border: none; }")
-    : QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #ef6c00; color: #ffffff; border: none; }"));
+    ? QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #1565c0; color: #ffffff; border: none; }")
+    : QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #a34700; color: #ffffff; border: none; }"));
 
   QString meta = QString::fromStdString (slot.country);
   if (slot.distanceKm > 0.5)
@@ -771,7 +878,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   c.metaLabel->setText (meta);
   c.metaLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-size: 10px; color: %1; border: none; background: transparent; }")
-    .arg (darkManual ? QStringLiteral ("#dce4ec") : QStringLiteral ("#333333")));
+    .arg (th.detail));
 
   int const stepNum = static_cast<int> (slot.step); // 1..5
   for (int s = 0; s < 5; ++s)
@@ -780,7 +887,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
       if (idx1 < stepNum)
         {
           c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: #81c784; color: #1b5e20; border: none; }"));
+            "QLabel { font-size: 9px; border-radius: 2px; background-color: #a5d6a7; color: #123f16; border: none; }"));
         }
       else if (idx1 == stepNum)
         {
@@ -790,7 +897,8 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
       else
         {
           c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: #e0e0e0; color: #888888; border: none; }"));
+            "QLabel { font-size: 9px; border-radius: 2px; background-color: %1; color: %2; border: none; }")
+            .arg (th.step, th.detail));
         }
     }
 
@@ -817,7 +925,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   c.txLabel->setText (txText);
   c.txLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
-    .arg (darkManual ? QStringLiteral ("#f2f5f8") : QStringLiteral ("#111111")));
+    .arg (th.text));
 }
 
 } // namespace omnijt

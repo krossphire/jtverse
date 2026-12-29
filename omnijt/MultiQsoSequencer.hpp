@@ -249,6 +249,22 @@ using SequencerEventCallback = std::function<void (SequencerEventInfo const&)>;
 // Format signed 2-digit FT8 SNR report, e.g. -12 -> "-12", 3 -> "+03".
 std::string formatSnrReport (int snr);
 
+// alpha8: state of the stock single-QSO interface (Max QSOs = 1).
+struct SingleQsoState {
+  std::string call;                 // current stock DX call; empty when idle
+  bool manual = false;              // operator chose this station
+  QsoStep step = QsoStep::Empty;    // stock progress, read only
+};
+
+enum class SingleAction { None, Pick, Bump, Drop };
+
+struct SingleDecision {
+  SingleAction action = SingleAction::None;
+  std::string call;
+  std::string previous;
+  int decodeIndex = -1;             // index into the decodes passed in
+};
+
 class MultiQsoSequencer {
 public:
   explicit MultiQsoSequencer (int maxQsos = 1);
@@ -279,6 +295,11 @@ public:
   int dupeWindowDays () const { return dupeWindowDays_; }
   // Latest time this station was worked on band/mode in this session, or -1.
   int64_t sessionLastWorked (std::string const& call, std::string const& band, std::string const& mode) const;
+  // A QSO logged through the stock single-QSO Log QSO path.
+  void noteSessionWorked (std::string const& call, std::string const& band, std::string const& mode, int64_t utcSec)
+  {
+    if (utcSec >= 0) sessionWorked_.note (call, band, mode, utcSec);
+  }
   // POTA: remember the most recent CQ heard from each station.
   void noteCq (DecodedInput const& d);
   // True if this message is a CQ POTA, or (for other messages) the station's
@@ -325,7 +346,20 @@ public:
                               std::string const& band,
                               std::string const& mode);
 
+  // alpha8: use this sequencer only to choose the next station for the stock
+  // single-QSO UI. Stock WSJT-Z still generates and sequences Tx1-Tx5.
+  SingleDecision processSingle (std::vector<DecodedInput> const& decodes, SingleQsoState const& state,
+                                int rxPeriodParity, int64_t nowUtcSec,
+                                std::string const& band, std::string const& mode);
+  void noteSingleTransmission (std::string const& call);
+  void pinSingle (std::string const& call);
+  void clearSingle ();
+
 private:
+  bool singleBridge_ = false;
+  bool singleUsed_ = false;
+  int singleTxCount_ = 0;
+  std::map<std::string, int64_t> singleCooldown_; // abandoned/bumped call -> retry allowed after
   std::string myCall_;
   std::string myGrid_;
   std::string myContinent_ = "NA";

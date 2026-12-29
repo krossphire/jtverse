@@ -21,6 +21,7 @@ class QListWidgetItem;
 class QPlainTextEdit;
 class QSpinBox;
 class QLabel;
+class QEvent;
 class QPushButton;
 
 namespace omnijt
@@ -63,7 +64,15 @@ namespace omnijt
 
     Q_SIGNAL void openDiagnosticsFolderRequested ();
 
+  protected:
+    void changeEvent (QEvent * event) override;
+
   private:
+    QString noteStyle (bool warning) const;
+    void refreshTheme ();
+    QLabel * m_spacingNote {nullptr};
+    QString m_themeKey;
+    bool m_refreshingTheme {false};
     void buildRuleList (PriorityConfig const& cfg);
     void moveSelectedRule (int delta);
     void updateRuleButtons ();

@@ -105,8 +105,18 @@ int main ()
     g.dummyLoadTestMode = true;   // alpha7 UI cannot re-enable after latch; gate still blocks
     check (g.evaluate (3, false) == TxGateDecision::BlockedClipFallback, "clip latch keeps multi-stream blocked");
     TxGateState g2;
-    check (g2.evaluate (3, false) == TxGateDecision::BlockedMultiStreamLock, "outside dummy-load, Max 3 TX blocked");
-    check (g2.evaluate (2, false) == TxGateDecision::BlockedMultiStreamLock, "outside dummy-load, Max 2 TX blocked");
+    check (g2.evaluate (3, false) == TxGateDecision::AllowMultiStream, "outside dummy-load, Max 3 on-air TX allowed");
+    check (g2.evaluate (2, false) == TxGateDecision::AllowMultiStream, "outside dummy-load, Max 2 on-air TX allowed");
+    check (g2.evaluate (4, false) == TxGateDecision::BlockedMultiStreamLock, "normal mode blocks more than 3 streams");
+    check (g2.evaluate (2, true) == TxGateDecision::BlockedMultiStreamLock, "RX-only still blocks normal Max 2 TX");
+    MultiStreamTxResult normalClip;
+    normalClip.ok = true; normalClip.numStreams = 3; normalClip.waveFloat = {0.1f, -1.0f};
+    check (!g2.checkBufferAndLatchClip (normalClip), "normal mode rejects clipped multi-stream buffer");
+    check (g2.evaluate (3, false) == TxGateDecision::BlockedClipFallback
+           && g2.evaluate (2, false) == TxGateDecision::BlockedClipFallback,
+           "normal mode clip latches fallback for the session");
+    check (g2.evaluate (1, false) == TxGateDecision::StockSingleStream,
+           "normal mode clip fallback allows stock single stream");
   }
 
   std::cout << "-- WAV names and CSV\n";

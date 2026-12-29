@@ -28,6 +28,8 @@
 #include <QUrl>
 #include <QStandardPaths>
 #include <QDir>
+#include <QLocale>
+#include <QStringList>
 #include <QDebug>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QProgressDialog>
@@ -6031,7 +6033,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                                          true); // highlight dxGridEntry
             }
 
-            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress) {
+            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress
+                && !jtverseSingleAuto ()) {
               QString messagePriority = ui->decodedTextBrowser->CQPriority();
               if (messagePriority != "") {
                 if (messagePriority == "New Call on Band"
@@ -6088,7 +6091,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
                               .arg(for_us).arg(m_bCallingCQ).arg(m_bAutoReply).arg(bProcessMsgNormally).arg(decodedtext.string()));
 
             // Z
-            if(bProcessMsgNormally && !isFiltered) {
+            if(jtverseSingleAuto ()) {
+              // JTverse chooses among all callers when this decode pass finishes.
+            } else if(bProcessMsgNormally && !isFiltered) {
               m_bDoubleClicked=true;
               m_bAutoReply = true;
               processMessage (decodedtext);
@@ -6097,7 +6102,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                     .arg(isFiltered).arg(parts[5]).arg(parts.size() > 6 ? parts[6] : QString()).arg(m_baseCall));
             }
 
-            if(!bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") {
+            if(!jtverseSingleAuto () and !bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") {
               QString deCall;
               QString deGrid;
               decodedtext.deCallAndGrid(/*out*/deCall,deGrid);
@@ -6245,7 +6250,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
           auto_sequence (decodedtext, 25, 50);
         }
         if (m_mode == "FT8" || m_mode == "FT4") {
-          collectMultiQsoDecode (decodedtext);
+          collectMultiQsoDecode (decodedtext, isFiltered);
         }
 
 // find and extract any report for myCall, but save in m_rptRcvd only if it's from DXcall
@@ -6514,8 +6519,15 @@ void MainWindow::auto_sequence (DecodedText const& message, unsigned start_toler
                             .arg(m_transmitting)
                             .arg(m_ntx));
           if (!m_transmitting || hiscall == m_hisCall || m_ntx == 6) {
-            if (m_zdebug) log("Processing response");
-            processMessage (message);
+            bool allowStock = true;
+            if (jtverseSingleAuto () && !composite_rr73_for_me)
+              {
+                QString const active = ui->dxCallEntry->text ().trimmed ();
+                allowStock = !active.isEmpty () && m_ntx != 6
+                  && (Radio::base_callsign (active) == Radio::base_callsign (hiscall)
+                      || (message_words.at (2) == "DE"));
+              }
+            if (allowStock) processMessage (message);
           }
 
       }
@@ -6549,8 +6561,11 @@ void MainWindow::auto_sequence (DecodedText const& message, unsigned start_toler
         if (m_zdebug) log(": m_hiscall: " + m_hisCall);
         if (m_zdebug) log(": m_lastcall: " + m_lastCall);
 
-        processMessage (message);
-        if (!ui->dxCallEntry->text().isEmpty()) auto_tx_mode(true);
+        if (!jtverseSingleAuto ())
+          {
+            processMessage (message);
+            if (!ui->dxCallEntry->text().isEmpty()) auto_tx_mode(true);
+          }
     } else {
         if (m_zdebug) log("Not processing");
         if (m_zdebug) log(": addressed_to_me: " + QString::number(addressed_to_me));
@@ -6912,6 +6927,7 @@ void MainWindow::guiUpdate()
 #if !OMNIJT_RX_ONLY
       bool allowPtt = true;
       m_useMultiStreamSentinelThisPeriod = false;
+      m_multiTxPendingLog = false;
       if (!m_tune)
         {
           if (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ())
@@ -6948,6 +6964,14 @@ void MainWindow::guiUpdate()
                       m_btxok = false;
                       allowPtt = false;
                     }
+                }
+              else if (gate == omnijt::TxGateDecision::AllowMultiStream && !dummyLoadPathActive ())
+                {
+                  // Normal multi-stream TX is only available in FT8 and FT4.
+                  QString const msg = QStringLiteral ("TX: multi-stream requires FT8 or FT4. Set Max QSOs to 1 for other modes.");
+                  statusBar ()->showMessage (msg, 8000);
+                  m_btxok = false;
+                  allowPtt = false;
                 }
             }
         }
@@ -7045,7 +7069,7 @@ void MainWindow::guiUpdate()
         }
 
         if(m_mode=="FT8") {
-          if(m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+          if(m_useMultiStreamSentinelThisPeriod && multiStreamPathActive ()
              && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
                  || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
             itone[0] = 0; // Precomputed MultiStreamTx waveform is already in foxcom_.wave
@@ -7088,7 +7112,7 @@ void MainWindow::guiUpdate()
             }
           }
         }
-        if(m_mode=="FT4" and m_useMultiStreamSentinelThisPeriod and dummyLoadPathActive ()
+        if(m_mode=="FT4" and m_useMultiStreamSentinelThisPeriod and multiStreamPathActive ()
            and (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
                 || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
           itone[0] = 0; // Precomputed MultiStreamTx waveform is already in foxcom_.wave
@@ -7322,6 +7346,10 @@ void MainWindow::guiUpdate()
           }
       }
 
+    if (!m_tune && m_ntx >= 1 && m_ntx <= 5 && m_multiQsoSequencer.maxQsos () <= 1)
+      {
+        m_multiQsoSequencer.noteSingleTransmission (ui->dxCallEntry->text ().toStdString ());
+      }
     switch (m_ntx)
     {
       case 1: m_QSOProgress = REPLYING; break;
@@ -7333,6 +7361,7 @@ void MainWindow::guiUpdate()
       default: break;             // determined elsewhere
     }
     m_transmitting = true;
+    jtverseMultiTxStarted ();
     transmitDisplay (true);
     statusUpdate ();
   }
@@ -7561,7 +7590,10 @@ void MainWindow::startTx2()
       auto const gate = m_txGate.evaluate (m_multiQsoSequencer.maxQsos ());
       if (simOn
           || gate == omnijt::TxGateDecision::BlockedMultiStreamLock
-          || gate == omnijt::TxGateDecision::BlockedClipFallback)
+          || gate == omnijt::TxGateDecision::BlockedClipFallback
+          || (gate == omnijt::TxGateDecision::AllowMultiStream && !dummyLoadPathActive ()
+              && (!m_useMultiStreamSentinelThisPeriod || m_tci_audio
+                  || (m_mode != "FT8" && m_mode != "FT4"))))
         {
           if (!simOn) notifyTxBlockedByGate (gate);
           m_tx_when_ready = false;
@@ -7609,6 +7641,9 @@ void MainWindow::startTx2()
 
 void MainWindow::stopTx()
 {
+  m_multiTxPendingLog = false;
+  m_multiTxStreams = 0;
+  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (0);
   if (m_tci_audio) Q_EMIT m_config.transceiver_modulator_stop();
   else Q_EMIT endTransmitMessage ();
   m_btxok = false;
@@ -7630,6 +7665,9 @@ void MainWindow::stopTx()
 void MainWindow::stopTx2()
 {
   m_useMultiStreamSentinelThisPeriod = false;
+  m_multiTxPendingLog = false;
+  m_multiTxStreams = 0;
+  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (0);
   if (m_tci_audio) {
     Q_EMIT m_config.transceiver_ptt (false);    //Lower PTT
     monitor (true);
@@ -8000,6 +8038,12 @@ void MainWindow::doubleClickOnCall(Qt::KeyboardModifiers modifiers)
   m_bDoubleClicked = true;
   m_hisCall0 = m_hisCall;
   processMessage (message, modifiers);
+  if (m_multiQsoSequencer.maxQsos () <= 1)
+    {
+      m_singleAutoCall.clear ();
+      m_singleLogged = false;
+      m_multiQsoSequencer.pinSingle (ui->dxCallEntry->text ().toStdString ());
+    }
 }
 
 void MainWindow::processMessage (DecodedText const& message, Qt::KeyboardModifiers modifiers)
@@ -9522,6 +9566,21 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
                             , QString const& propmode, QByteArray const& ADIF)
 {
   jtverseNoteStockQso (QSO_date_on, call, grid, mode, rpt_sent, rpt_received);
+  {
+    // Record single-QSO logging directly in session memory, independent of
+    // the ADIF file modification time or whether the file write succeeds.
+    QString loggedBand = m_config.bands ()->find (dial_freq);
+    if (loggedBand.isEmpty ()) loggedBand = jtverseBandNow ();
+    QDateTime const when = QSO_date_off.isValid () ? QSO_date_off : QSO_date_on;
+    if (m_multiQsoSequencer.maxQsos () <= 1)
+      {
+        m_multiQsoSequencer.noteSessionWorked (call.toStdString (), loggedBand.toStdString (),
+          mode.toStdString (),
+          when.isValid () ? when.toSecsSinceEpoch () : QDateTime::currentSecsSinceEpoch ());
+      }
+    m_mqLogIndexValid = false;
+    if (m_multiQsoSequencer.maxQsos () <= 1) m_singleLogged = true;
+  }
   QString date = QSO_date_on.toString("yyyyMMdd");
   if (!m_logBook.add (call, grid, m_config.bands()->find(dial_freq), mode, ADIF))
     {
@@ -11471,7 +11530,10 @@ void MainWindow::transmit (double snr)
       auto const gate = m_txGate.evaluate (m_multiQsoSequencer.maxQsos ());
       if (simOn
           || gate == omnijt::TxGateDecision::BlockedMultiStreamLock
-          || gate == omnijt::TxGateDecision::BlockedClipFallback)
+          || gate == omnijt::TxGateDecision::BlockedClipFallback
+          || (gate == omnijt::TxGateDecision::AllowMultiStream && !dummyLoadPathActive ()
+              && (!m_useMultiStreamSentinelThisPeriod || m_tci_audio
+                  || (m_mode != "FT8" && m_mode != "FT4"))))
         {
           if (!simOn) notifyTxBlockedByGate (gate);
           m_tx_when_ready = false;
@@ -11511,7 +11573,7 @@ void MainWindow::transmit (double snr)
     if(m_config.x2ToneSpacing()) toneSpacing=2*12000.0/1920.0;
     if(m_config.x4ToneSpacing()) toneSpacing=4*12000.0/1920.0;
     if(SpecOp::FOX==m_specOp and !m_tune) toneSpacing=-1;
-    if(!m_tune && m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+    if(!m_tune && m_useMultiStreamSentinelThisPeriod && multiStreamPathActive ()
        && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
            || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
       toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel;
@@ -11544,7 +11606,7 @@ void MainWindow::transmit (double snr)
   if ((m_mode=="FT4" or m_mode=="FT2")) {
     m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
     toneSpacing=-2.0;                     //Transmit a pre-computed, filtered waveform.
-    if(!m_tune && m_mode=="FT4" && m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+    if(!m_tune && m_mode=="FT4" && m_useMultiStreamSentinelThisPeriod && multiStreamPathActive ()
        && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
            || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
       toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel;
@@ -14977,6 +15039,13 @@ bool MainWindow::callsignFiltered(DecodedText dt)
         return false;
     }
 
+    if (jtverseSingleAuto ())
+      {
+        // Filtering remains; JTverse alone chooses the automatic priority call.
+        m_priorityCall.clear ();
+        return false;
+      }
+
     bool prio = false;
     bool forcePreferPromotion = cqTargetPreferMode && cqTargetPreferMatch && !m_priorityCallPreferCQTarget;
     bool skipAutoPriority = cqTargetPreferMode && m_priorityCallPreferCQTarget && !cqTargetPreferMatch;
@@ -16008,7 +16077,7 @@ void MainWindow::ZProcess ()
     if (m_zdebug) log("ZProcess: m_hiscall: " + m_hisCall);
     if (m_zdebug) log("ZProcess: m_lastcall: " + m_lastCall);
 
-    if (!ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked())
+    if (!jtverseSingleAuto () && !ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked())
             && !m_priorityCall.isNull() && !m_priorityCall.isEmpty()
             && m_lastCall != m_priorityCall && (ui->dxCallEntry->text().isEmpty() || ui->dxCallEntry->text() == m_priorityCall)) {
         tx_watchdog(false);
@@ -16711,11 +16780,12 @@ QString mqAdifField (QString const& rec, QString const& name)
 
 } // namespace
 
-void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
+void MainWindow::collectMultiQsoDecode (DecodedText const& dt, bool isFiltered)
 {
   bool const simActive4 = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
   bool const autoActive4 = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
-  if (m_multiQsoSequencer.maxQsos () <= 1 || (!simActive4 && !autoActive4))
+  bool const singleAuto = jtverseSingleAuto ();
+  if ((!singleAuto && m_multiQsoSequencer.maxQsos () <= 1) || (!simActive4 && !autoActive4))
     {
       // alpha4: still show the quiet WORKED tag when Max QSOs is 1 or the sequencer is idle.
       omnijt::DecodedInput tagIn;
@@ -16806,12 +16876,23 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
       if (nDkm > 0) in.distanceKm = static_cast<double> (nDkm);
     }
 
+  if (singleAuto)
+    {
+      m_singleDecodeLines.push_back (dt.string ());
+      m_singleDecodeFiltered.push_back (isFiltered);
+    }
   m_pendingMultiQsoDecodes.push_back (std::move (in));
 }
 
 void MainWindow::runMultiQsoPeriod ()
 {
-  if (m_multiQsoSequencer.maxQsos () <= 1) return;
+  if (m_multiQsoSequencer.maxQsos () <= 1)
+    {
+      jtverseRunSingleAuto ();
+      return;
+    }
+  m_singleDecodeLines.clear ();
+  m_singleDecodeFiltered.clear ();
   if (m_mode != "FT8" && m_mode != "FT4") return;
 
   bool const simChecked = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
@@ -16938,7 +17019,8 @@ void MainWindow::runMultiQsoPeriod ()
       txcfg.mode = txMode;
       txcfg.maxQsos = maxQsos;
       txcfg.targetPeakDbfs = std::min (m_multiStreamTargetPeakDbfs, -1.0);
-      txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode;
+      txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode
+        || m_txGate.evaluate (maxQsos) == omnijt::TxGateDecision::AllowMultiStream;
       auto txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
       guardTrip = txRes.guardTripped;
       clipped = txRes.clippedSamples;
@@ -17015,6 +17097,7 @@ void MainWindow::setupDiagnosticsUi ()
 
 void MainWindow::drainMultiQsoLogQueue ()
 {
+  jtverseUpdateMultiTxIndicator ();
   if (m_multiQsoLogQueue.pending () == 0) return;
   int64_t const nowMs = QDateTime::currentMSecsSinceEpoch ();
   omnijt::CompletedQso q;
@@ -17165,8 +17248,15 @@ void MainWindow::refreshMultiQsoLogIndex ()
             int64_t const when = omnijt::adifUtc (dOff.toStdString (), t.toStdString ());
             if (when >= 0)
               {
+                // FT4 (and other MFSK modes) are written as MODE=MFSK, SUBMODE=FT4.
+                QString loggedMode = mqAdifField (rec, QStringLiteral ("mode"));
+                if (loggedMode.compare (QStringLiteral ("MFSK"), Qt::CaseInsensitive) == 0)
+                  {
+                    QString const sub = mqAdifField (rec, QStringLiteral ("submode"));
+                    if (!sub.isEmpty ()) loggedMode = sub;
+                  }
                 m_mqWorkedIndex.note (call.toStdString (), mqAdifField (rec, QStringLiteral ("band")).toStdString (),
-                                      mqAdifField (rec, QStringLiteral ("mode")).toStdString (), when);
+                                      loggedMode.toStdString (), when);
               }
           }
           QString const day = mqAdifField (rec, QStringLiteral ("qso_date"));
@@ -17221,6 +17311,9 @@ void MainWindow::setupJtverseSettingsTab ()
     e.message = ev.message;
     e.retries = ev.retries;
     omnijt::Diag::event (e);
+
+    // Single-QSO automation is diagnostics-only: no new UI.
+    if (m_multiQsoSequencer.maxQsos () <= 1 && ev.reason.find ("single QSO: ") == 0) return;
 
     // alpha4: alert area
     QString const call = QString::fromStdString (ev.call);
@@ -17393,7 +17486,7 @@ void MainWindow::notifyTxBlockedByGate (omnijt::TxGateDecision decision)
 
   QString const msg = (decision == omnijt::TxGateDecision::BlockedClipFallback)
     ? QStringLiteral ("TX: clip fallback active. Set Max QSOs to 1 to operate.")
-    : QStringLiteral ("TX: multi-stream locked (dummy-load test only). Set Max QSOs to 1 to operate.");
+    : QStringLiteral ("TX: multi-stream unavailable (RX-only build, TCI audio, or more than 3 streams). Set Max QSOs to 1 to operate.");
   jtverseAlert (2, msg);
   statusBar ()->showMessage (msg, 8000);
 }
@@ -17408,7 +17501,8 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
   int const maxQsos = std::min (m_multiQsoSequencer.maxQsos (), omnijt::MultiStreamTx::kMaxStreams);
   // alpha7: in dummy-load mode the multi-stream path is used for any Max QSOs,
   // so selector = 1 gives the single-stream baseline through the same path.
-  if (m_twoToneActive || m_tune || !dummyLoadPathActive ()
+  if (m_twoToneActive || m_tune || !multiStreamPathActive ()
+      || (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ())
       || (maxQsos > 1 && m_txGate.evaluate (maxQsos) != omnijt::TxGateDecision::AllowMultiStream))
     {
       m_lastTxPrepareFailBucket = bucket;
@@ -17440,6 +17534,7 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
       return false;
     }
   // alpha7: stream-count selector. Keep the first min(selector, Max QSOs, active) messages.
+  if (m_txGate.dummyLoadTestMode)
   {
     int const keep = dummyLoadStreamCap (static_cast<int> (txMsgs.size ()));
     if (keep < static_cast<int> (txMsgs.size ())) txMsgs.resize (static_cast<std::size_t> (std::max (0, keep)));
@@ -17462,14 +17557,17 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
   txcfg.mode = txMode;
   txcfg.maxQsos = maxQsos;
   txcfg.targetPeakDbfs = std::min (m_multiStreamTargetPeakDbfs, -1.0);
-  txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode;
+  txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode
+    || m_txGate.evaluate (maxQsos) == omnijt::TxGateDecision::AllowMultiStream;
 
   auto const txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
   QString const band = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
 
   // alpha7: dummy-load WAV with tagged name (UTC, stream count, bench attenuation).
-  saveDummyLoadWav (txRes.wavePcm16, txRes.sampleRate, txRes.numStreams, false);
+  bool const benchTx = m_txGate.dummyLoadTestMode;
+  if (benchTx) saveDummyLoadWav (txRes.wavePcm16, txRes.sampleRate, txRes.numStreams, false);
   bool const bufOk = m_txGate.checkBufferAndLatchClip (txRes);
+  if (benchTx)
   {
     omnijt::DummyLoadLogRow row;
     row.utcSec = QDateTime::currentSecsSinceEpoch ();
@@ -17512,6 +17610,22 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
     txRes, foxcom_.wave, sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
   itone[0] = 0; // Ensure Modulator::readData takes the foxcom_.wave sentinel path before PTT
   m_pendingMultiStreamTxMsgs.clear ();
+  m_multiTxStreams = txRes.numStreams;
+  m_multiTxPendingLog = txRes.numStreams > 1;
+  if (m_multiTxPendingLog)
+    {
+      QLocale const c = QLocale::c ();
+      QStringList freqs;
+      for (double f : txRes.freqsHz) freqs << c.toString (f, 'f', 1);
+      QString csvBand = band;
+      csvBand.replace ('"', QString ());
+      if (csvBand.contains (',')) csvBand = '"' + csvBand + '"';
+      m_multiTxLogLine = csvBand + "," + m_mode + "," + QString::number (static_cast<qint64> (m_freqNominal))
+        + "," + freqs.join (";") + "," + QString::number (txRes.numStreams)
+        + "," + c.toString (txRes.peakDbfs, 'f', 2)
+        + "," + c.toString (txRes.perStreamPowerRelSingleDb, 'f', 2)
+        + "," + QStringLiteral ("%1").arg (benchTx ? "dummy-load" : "normal");
+    }
 
   if (m_multiQsoStrip)
     {
@@ -17525,6 +17639,46 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
 // ---------------------------------------------------------------------------
 // alpha7: dummy-load bench extras
 // ---------------------------------------------------------------------------
+
+bool MainWindow::multiStreamPathActive () const
+{
+#if OMNIJT_RX_ONLY
+  return false;
+#else
+  if (dummyLoadPathActive ()) return true;
+  return m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream;
+#endif
+}
+
+void MainWindow::jtverseMultiTxStarted ()
+{
+  if (!m_multiTxPendingLog || !m_useMultiStreamSentinelThisPeriod || m_tune) return;
+  m_multiTxPendingLog = false;
+  if (m_multiTxStreams < 2) return;
+  std::string const base = omnijt::Diag::instance ().baseDir ();
+  if (!base.empty ())
+    {
+      QDir ().mkpath (QString::fromStdString (base));
+      QString const path = QString::fromStdString (base) + QStringLiteral ("/multitx_log.csv");
+      bool const isNew = !QFileInfo::exists (path) || QFileInfo (path).size () == 0;
+      QFile f (path);
+      if (f.open (QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+        {
+          if (isNew) f.write ("utc,band,mode,dial_hz,audio_offsets_hz,streams,peak_dbfs,per_stream_db,operation\n");
+          QString line = QDateTime::currentDateTimeUtc ().toString (Qt::ISODate) + "," + m_multiTxLogLine + "\n";
+          f.write (line.toUtf8 ());
+        }
+    }
+  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (m_multiTxStreams);
+}
+
+void MainWindow::jtverseUpdateMultiTxIndicator ()
+{
+  if (!m_multiQsoStrip) return;
+  bool const keyed = m_transmitting && m_useMultiStreamSentinelThisPeriod && !m_multiTxPendingLog
+                     && m_multiTxStreams > 1 && !m_tune;
+  m_multiQsoStrip->setMultiTxIndicator (keyed ? m_multiTxStreams : 0);
+}
 
 bool MainWindow::dummyLoadPathActive () const
 {

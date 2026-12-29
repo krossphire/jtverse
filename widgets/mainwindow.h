@@ -1160,7 +1160,7 @@ private:
 
   // JTverse multi-QSO simulation wiring
   void setupMultiQsoUi ();
-  void collectMultiQsoDecode (DecodedText const& dt);
+  void collectMultiQsoDecode (DecodedText const& dt, bool isFiltered = false);
   void runMultiQsoPeriod ();
   void drainMultiQsoLogQueue ();
   QComboBox * m_maxQsosCombo {nullptr};
@@ -1196,6 +1196,12 @@ private:
   void writeDummyLoadLog (omnijt::DummyLoadLogRow row);
   QString saveDummyLoadWav (std::vector<int16_t> const& pcm, int sampleRate, int streams, bool twoTone);
   bool dummyLoadPathActive () const;
+  bool multiStreamPathActive () const;
+  void jtverseMultiTxStarted ();
+  void jtverseUpdateMultiTxIndicator ();
+  int m_multiTxStreams {0};
+  bool m_multiTxPendingLog {false};
+  QString m_multiTxLogLine;
   int dummyLoadStreamCap (int activeSlots) const;
   std::vector<std::string> m_pendingMultiStreamTxMsgs;
   bool m_useMultiStreamSentinelThisPeriod {false};
@@ -1220,6 +1226,15 @@ private:
   bool m_mqStateDbAvailable {false};
 
   // JTverse alpha4: Recent row, alerts, click-to-add, dupe window
+  bool jtverseSingleAuto () const;
+  void jtverseRunSingleAuto ();
+  void jtverseReleaseSingle ();
+  QVector<QString> m_singleDecodeLines;
+  QVector<bool> m_singleDecodeFiltered;
+  bool m_singleApplying {false};
+  QString m_singleAutoCall;
+  bool m_singleLogged {false};
+
   void setupAlpha4 ();
   void applyAlpha4DisplaySettings ();
   void refreshAlpha4Next ();

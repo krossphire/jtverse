@@ -7,6 +7,7 @@
 #include "widgets/mainwindow.h"
 #include "ui_mainwindow.h"
 #include "omnijt/Alpha4Common.hpp"
+#include "omnijt/Theme.hpp"
 #include "Decoder/decodedtext.h"
 #include "models/Bands.hpp"
 #include "logbook/logbook.h"
@@ -24,7 +25,13 @@ extern "C" {
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <QTextEdit>
 #include <QUrl>
+#include <map>
+#include <set>
+#include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -46,6 +53,32 @@ QString a4AdifField (QString const& rec, QString const& name)
   int const len = lenStr.toInt (&ok);
   if (!ok || len < 0) return QString ();
   return rec.mid (close + 1, len).trimmed ();
+}
+
+// Decode lines may carry their own highlight color; pick the tag color for
+// the background the tag will actually sit on.
+QColor a4TagColor (QTextEdit const * browser, QTextBlock const& blk, bool warning)
+{
+  QColor bg = browser->palette ().color (QPalette::Base);
+  auto consider = [&bg] (QBrush const& brush) {
+    if (brush.style () != Qt::NoBrush && brush.color ().alpha () > 0) bg = brush.color ();
+  };
+  consider (blk.blockFormat ().background ());
+  for (auto it = blk.begin (); !it.atEnd (); ++it)
+    {
+      auto const fr = it.fragment ();
+      if (fr.isValid () && !fr.text ().trimmed ().isEmpty ())
+        {
+          consider (fr.charFormat ().background ());
+          break;
+        }
+    }
+  QColor const light (warning ? "#ff9e9e" : "#c5cfd8");
+  QColor const dark (warning ? "#b71c1c" : "#444444");
+  QColor const chosen = omnijt::contrastRatio (light, bg) > omnijt::contrastRatio (dark, bg) ? light : dark;
+  if (omnijt::contrastRatio (chosen, bg) >= 4.5) return chosen;
+  return omnijt::contrastRatio (QColor ("#ffffff"), bg) > omnijt::contrastRatio (QColor ("#000000"), bg)
+    ? QColor ("#ffffff") : QColor ("#000000");
 }
 
 int a4Parity (unsigned secOfDay, QString const& mode)
@@ -252,7 +285,7 @@ void MainWindow::jtverseMarkDecodeLine (QString const& baseCall, QString const& 
       QTextCursor end (blk);
       end.movePosition (QTextCursor::EndOfBlock);
       QTextCharFormat f;
-      f.setForeground (QColor ("#b71c1c"));
+      f.setForeground (a4TagColor (b, blk, true));
       f.setFontWeight (QFont::Bold);
       QString pad = t.size () < 62 ? QString (62 - t.size (), QLatin1Char (' ')) : QStringLiteral ("  ");
       end.insertText (pad + QLatin1Char ('[') + tag + QLatin1Char (']'), f);
@@ -283,7 +316,7 @@ void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedI
           QTextCursor end (blk);
           end.movePosition (QTextCursor::EndOfBlock);
           QTextCharFormat f;
-          f.setForeground (QColor ("#888888"));
+          f.setForeground (a4TagColor (b, blk, false));
           QString pad = t.size () < 62 ? QString (62 - t.size (), QLatin1Char (' ')) : QStringLiteral ("  ");
           end.insertText (pad + tag, f);
           break;
@@ -348,4 +381,190 @@ bool MainWindow::jtverseDragFilter (QObject * object, QEvent * event)
         }
     }
   return false;
+}
+
+// ---------------------------------------------------------------------------
+// alpha8: Auto CQ / Auto Call station selection at Max QSOs = 1.
+// The sequencer only selects, bumps or drops a station. Stock WSJT-Z generates
+// Tx1-Tx5 and transmits through its single-stream path.
+// ---------------------------------------------------------------------------
+
+bool MainWindow::jtverseSingleAuto () const
+{
+  return m_multiQsoSequencer.maxQsos () <= 1
+    && (m_mode == "FT8" || m_mode == "FT4")
+    && (ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ())
+    && !ui->cb_autoCallNext->isChecked ()   // stock Pounce locks onto the operator's call
+    && m_specOp == Configuration::SpecialOperatingActivity::NONE;
+}
+
+void MainWindow::jtverseReleaseSingle ()
+{
+  clearDX ();
+  m_nextCall.clear ();
+  m_priorityCall.clear ();
+  m_singleAutoCall.clear ();
+  m_singleLogged = false;
+  m_bAutoReply = false;
+  m_ntx = 6;
+  ui->txrb6->setChecked (true);
+  m_QSOProgress = CALLING;
+  m_bCallingCQ = ui->cbAutoCQ->isChecked () && m_auto;
+  if (!ui->cbAutoCQ->isChecked () && m_auto) auto_tx_mode (false);
+}
+
+void MainWindow::jtverseRunSingleAuto ()
+{
+  std::vector<omnijt::DecodedInput> pending;
+  pending.swap (m_pendingMultiQsoDecodes);
+  QVector<QString> lines;
+  QVector<bool> filteredLines;
+  std::swap (lines, m_singleDecodeLines);
+  std::swap (filteredLines, m_singleDecodeFiltered);
+
+  if (!jtverseSingleAuto ()) return;
+
+  bool const sim = m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ();
+#if OMNIJT_RX_ONLY
+  bool const rxOnly = true;
+#else
+  bool const rxOnly = false;
+#endif
+  if (sim || rxOnly || m_diskData || m_transmitting || m_tune) return;
+
+  bool const autoCq = ui->cbAutoCQ->isChecked ();
+  // Do not restart Auto CQ after the operator has disabled Enable Tx.
+  if (autoCq && !m_auto) return;
+  if (logQSOTimer.isActive ()) return;
+
+  QString current = ui->dxCallEntry->text ().trimmed ();
+  if (current.isEmpty ()) current = m_hisCall.trimmed ();
+
+  if (!current.isEmpty ())
+    {
+      if (m_singleLogged)
+        {
+          // Let stock sequencing finish a final RR73 or 73 before moving on.
+          if (m_auto && (m_ntx == 4 || m_ntx == 5) && m_QSOProgress >= ROGERS) return;
+          current.clear ();
+        }
+      else if (m_ntx == 6 || m_QSOProgress == CALLING)
+        {
+          current.clear ();
+        }
+      else if (m_ntx == 5)
+        {
+          return;   // final 73 is pending
+        }
+    }
+
+  QString const myCall = m_config.my_callsign ().trimmed ();
+  QString const myGrid = m_config.my_grid ().trimmed ();
+  auto const myCty = m_logBook.countries ()->lookup (myCall);
+  m_multiQsoSequencer.setMyStation (
+    myCall.toStdString (), myGrid.toStdString (), AD1CCty::continent (myCty.continent),
+    myCty.entity_name.isEmpty () ? "United States" : myCty.entity_name.toStdString ());
+  m_multiQsoSequencer.setMode (autoCq ? omnijt::SequencerMode::Run : omnijt::SequencerMode::Hunt);
+
+  int const rxParity = m_lastMultiQsoRxParity;
+  if (!m_filterCacheValid) rebuildFilterCache ();
+
+  std::vector<omnijt::DecodedInput> feed;
+  std::vector<int> source;
+  std::map<std::string, std::set<std::string>> callersOf;
+  for (auto const& d : pending)
+    {
+      if (d.kind != omnijt::MessageKind::CQ && !d.toCall.empty () && !d.fromCall.empty ())
+        callersOf[d.toCall].insert (d.fromCall);
+    }
+  std::string const my = omnijt::normalizeCall (myCall.toStdString ());
+  for (size_t i = 0; i < pending.size (); ++i)
+    {
+      auto d = pending[i];
+      bool const isCurrent = !current.isEmpty ()
+        && omnijt::normalizeCall (d.fromCall) == omnijt::normalizeCall (current.toStdString ());
+      QString const from = QString::fromStdString (d.fromCall);
+      bool excluded = static_cast<int> (i) >= filteredLines.size () || filteredLines[static_cast<int> (i)];
+      if (m_ignoredStationsCache.contains (from)
+          || m_ignoredStationsCache.contains (Radio::base_callsign (from))) excluded = true;
+      if (d.periodParity != rxParity) excluded = true;
+      if (!autoCq && m_TxFirstLock && ui->txFirstCheckBox->isChecked () != (d.periodParity != 0)) excluded = true;
+
+      if (excluded && !isCurrent) continue;
+      auto it = callersOf.find (d.fromCall);
+      if (it != callersOf.end ())
+        {
+          int n = static_cast<int> (it->second.size ());
+          if (it->second.count (my)) --n;
+          d.pileupCount = std::max (0, n);
+        }
+      feed.push_back (d);
+      source.push_back (static_cast<int> (i));
+    }
+
+  omnijt::SingleQsoState state;
+  state.call = current.toStdString ();
+  if (!current.isEmpty ())
+    {
+      state.manual = m_singleAutoCall.isEmpty ()
+        || omnijt::normalizeCall (m_singleAutoCall.toStdString ()) != omnijt::normalizeCall (current.toStdString ());
+      switch (m_ntx)
+        {
+        case 1: state.step = omnijt::QsoStep::Grid; break;
+        case 2: state.step = omnijt::QsoStep::Report; break;
+        case 3: state.step = omnijt::QsoStep::RReport; break;
+        case 4:
+        case 5: state.step = omnijt::QsoStep::RR73; break;
+        default: break;
+        }
+    }
+
+  auto const decision = m_multiQsoSequencer.processSingle (
+    feed, state, rxParity, QDateTime::currentSecsSinceEpoch (),
+    jtverseBandNow ().toStdString (), m_mode.toStdString ());
+
+  if (decision.action == omnijt::SingleAction::None) return;
+  if (decision.action == omnijt::SingleAction::Drop)
+    {
+      jtverseReleaseSingle ();
+      return;
+    }
+  if (decision.decodeIndex < 0 || static_cast<size_t> (decision.decodeIndex) >= source.size ())
+    {
+      m_multiQsoSequencer.clearSingle ();
+      return;
+    }
+  int const idx = source[static_cast<size_t> (decision.decodeIndex)];
+  if (idx < 0 || idx >= lines.size ())
+    {
+      m_multiQsoSequencer.clearSingle ();
+      return;
+    }
+
+  // Reset stock QSO fields, keeping Tx enabled only if we immediately replace it.
+  bool const wasAuto = m_auto;
+  clearDX ();
+  m_nextCall.clear ();
+  m_priorityCall.clear ();
+  m_singleLogged = false;
+  set_dateTimeQSO (-1);
+
+  DecodedText chosen {lines[idx]};
+  m_bDoubleClicked = true;
+  extern QString m_hisCall0; m_hisCall0 = m_hisCall;
+  m_bAutoReply = autoCq;
+  processMessage (chosen, Qt::NoModifier);
+  m_bDoubleClicked = false;
+
+  QString const selected = ui->dxCallEntry->text ().trimmed ();
+  if (selected.isEmpty ()
+      || omnijt::normalizeCall (selected.toStdString ()) != omnijt::normalizeCall (decision.call))
+    {
+      m_multiQsoSequencer.clearSingle ();
+      jtverseReleaseSingle ();
+      return;
+    }
+  m_singleAutoCall = selected;
+  tx_watchdog (false);
+  if (!m_auto || !wasAuto) auto_tx_mode (true);
 }

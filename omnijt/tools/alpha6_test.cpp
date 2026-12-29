@@ -189,8 +189,8 @@ int main (int argc, char ** argv)
 
     // TX build, dummy-load OFF
     check (g.evaluate (1, false) == omnijt::TxGateDecision::StockSingleStream, "TX build, dummyLoad=OFF, Max=1 -> StockSingleStream");
-    check (g.evaluate (2, false) == omnijt::TxGateDecision::BlockedMultiStreamLock, "TX build, dummyLoad=OFF, Max=2 -> BlockedMultiStreamLock");
-    check (g.evaluate (3, false) == omnijt::TxGateDecision::BlockedMultiStreamLock, "TX build, dummyLoad=OFF, Max=3 -> BlockedMultiStreamLock");
+    check (g.evaluate (2, false) == omnijt::TxGateDecision::AllowMultiStream, "TX build, dummyLoad=OFF, Max=2 -> AllowMultiStream (normal on-air TX)");
+    check (g.evaluate (3, false) == omnijt::TxGateDecision::AllowMultiStream, "TX build, dummyLoad=OFF, Max=3 -> AllowMultiStream (normal on-air TX)");
 
     // TX build, dummy-load ON
     g.dummyLoadTestMode = true;

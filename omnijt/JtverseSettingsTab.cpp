@@ -7,6 +7,10 @@
 #  endif
 #endif
 #include "omnijt/Alpha4Common.hpp"
+#include "omnijt/Theme.hpp"
+#include <QEvent>
+#include <QBrush>
+#include <QColor>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -235,7 +239,7 @@ namespace omnijt
     lgLay->addWidget (m_logStatus);
     auto * spacing = new QLabel (tr ("UDP log messages for QSOs that finish together are sent %1 seconds apart.").arg (2), lg);
     spacing->setToolTip (tr ("Fixed at 2 seconds so several QSOs ending in the same period do not flood your logger."));
-    spacing->setEnabled (false);
+    m_spacingNote = spacing;   // informational text, styled as readable secondary text
     lgLay->addWidget (spacing);
     col->addWidget (lg);
 
@@ -290,10 +294,10 @@ namespace omnijt
     txLay->addWidget (txNote);
     tx->setEnabled (false);
 #else
-    m_dummyLoadTx = new QCheckBox (tr ("Dummy-load test mode: allow 2\u20133 stream TX (bench only)"), tx);
+    m_dummyLoadTx = new QCheckBox (tr ("Dummy-load test mode: capture WAVs and use bench tools (bench only)"), tx);
     m_dummyLoadTx->setChecked (false);
     m_dummyLoadTx->setToolTip (tr (
-      "Bench-only dummy-load test mode. Unlocks 2\u20133 simultaneous TX streams (60 Hz FT8 / 100 Hz FT4 "
+      "Bench-only dummy-load test mode. Uses 1 to 3 simultaneous TX streams (60 Hz FT8 / 100 Hz FT4 "
       "tight cluster, constant per-stream level, -1 dBFS headroom, forced TX WAV capture to diag\\, "
       "and automatic clip fallback to 1 stream for the rest of the session). Never saved; resets OFF at every launch.\n\n"
       "The 8600 has no ALC meter for DAX TX. At the bench, watch the SmartSDR TX Level meter (never pegging), "
@@ -323,21 +327,76 @@ namespace omnijt
       "Move the Pwr slider to change bench power. Your normal setting comes back when the mode turns off, "
       "and the bench value is never saved. The \"Two-tone (bench)\" button is on the slot strip."), tx);
     m_benchNote->setWordWrap (true);
-    m_benchNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+    m_benchNote->setStyleSheet (noteStyle (false));
     txLay->addWidget (m_benchNote);
     connect (m_dummyLoadTx, &QCheckBox::toggled, this, [this] (bool) { updateBenchControls (); });
 
     m_txStatusNote = new QLabel (tr (
       "Not saved — resets to OFF at every launch. With Max QSOs = 1, single-stream TX operates like stock WSJT-Z. "
-      "With Max QSOs = 2\u20133 and this box off, TX is locked."), tx);
+      "With Max QSOs = 2\u20133 and this box off, combined FT8/FT4 streams transmit on air in normal mode."), tx);
     m_txStatusNote->setWordWrap (true);
-    m_txStatusNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+    m_txStatusNote->setStyleSheet (noteStyle (false));
     txLay->addWidget (m_txStatusNote);
 #endif
     col->addWidget (tx);
 
+    if (m_spacingNote)
+      {
+        m_spacingNote->setStyleSheet (noteStyle (false));
+      }
     col->addStretch (1);
     setValues (JtverseSettingsValues {});
+    refreshTheme ();
+  }
+
+  QString JtverseSettingsTab::noteStyle (bool warning) const
+  {
+    Theme const th = themeOf (this);
+    return QStringLiteral ("QLabel { color: %1; font-size: 11px; background: transparent; %2 }")
+      .arg (warning ? th.warning : th.secondary,
+            warning ? QStringLiteral ("font-weight: bold;") : QString {});
+  }
+
+  void JtverseSettingsTab::refreshTheme ()
+  {
+    if (!m_rules || !m_dupeSkip) return;
+    Theme const th = themeOf (this);
+    m_themeKey = th.background;
+    auto put = [] (QWidget * w, QString const& style) {
+      if (w && w->styleSheet () != style) w->setStyleSheet (style);
+    };
+    put (m_benchNote, noteStyle (false));
+    put (m_txStatusNote, noteStyle (m_clipFallbackActive));
+    put (m_spacingNote, noteStyle (false));
+
+    // These rows are deliberately locked, but their text should still be readable.
+    put (m_dupeSkip, QStringLiteral (
+      "QListWidget:disabled { color: %1; background-color: %2; }")
+      .arg (th.secondary, th.dark ? th.background : th.chip));
+    for (int i = 0; i < m_dupeSkip->count (); ++i)
+      m_dupeSkip->item (i)->setForeground (QBrush (QColor (th.secondary)));
+    for (int i = 0; i < m_rules->count (); ++i)
+      {
+        auto * item = m_rules->item (i);
+        if (item->data (kAlwaysOnRole).toBool ())
+          item->setForeground (QBrush (QColor (th.secondary)));
+      }
+  }
+
+  void JtverseSettingsTab::changeEvent (QEvent * event)
+  {
+    QWidget::changeEvent (event);
+    if (!m_refreshingTheme
+        && (event->type () == QEvent::PaletteChange || event->type () == QEvent::StyleChange
+            || event->type () == QEvent::ApplicationPaletteChange))
+      {
+        if (m_themeKey != themeOf (this).background)
+          {
+            m_refreshingTheme = true;
+            refreshTheme ();
+            m_refreshingTheme = false;
+          }
+      }
   }
 
   QListWidgetItem * JtverseSettingsTab::addRuleItem (PriorityRuleEntry const& e)
@@ -382,6 +441,12 @@ namespace omnijt
     };
     addAlwaysOn (tr ("Honor directed CQs (always on)"),
                  tr ("Always on: a directed CQ such as CQ EU or CQ DX is only answered when it is meant for you."));
+    for (int i = 0; i < m_rules->count (); ++i)
+      {
+        auto * item = m_rules->item (i);
+        if (item->data (kAlwaysOnRole).toBool ())
+          item->setForeground (QBrush (QColor (themeOf (this).secondary)));
+      }
     updateRuleButtons ();
   }
 
@@ -444,8 +509,7 @@ namespace omnijt
                 m_txStatusNote->setText (tr (
                   "CLIP FALLBACK ACTIVE: a digital clip occurred earlier in this session. "
                   "Multi-stream TX is locked to 1 stream until JTverse is restarted."));
-                m_txStatusNote->setStyleSheet (QStringLiteral (
-                  "QLabel { color: #b71c1c; font-weight: bold; font-size: 11px; }"));
+                m_txStatusNote->setStyleSheet (noteStyle (true));
               }
           }
         else
@@ -456,8 +520,8 @@ namespace omnijt
               {
                 m_txStatusNote->setText (tr (
                   "Not saved \u2014 resets to OFF at every launch. With Max QSOs = 1, single-stream TX operates like stock WSJT-Z. "
-                  "With Max QSOs = 2\u20133 and this box off, TX is locked."));
-                m_txStatusNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+                  "With Max QSOs = 2\u20133 and this box off, combined FT8/FT4 streams transmit on air in normal mode."));
+                m_txStatusNote->setStyleSheet (noteStyle (false));
               }
           }
       }

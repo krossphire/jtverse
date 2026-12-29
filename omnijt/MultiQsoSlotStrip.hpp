@@ -59,6 +59,7 @@ public:
   // alpha6: persistent red dummy-load marker and read-only TX readout.
   void setDummyLoadTestMode (bool on);
   void setTxReadout (int streams, double perStreamRelDb, double peakDbfs, bool valid);
+  void setMultiTxIndicator (int streams);
   // alpha7: bench readout (selector, effective streams, bench attenuation).
   void setBenchReadout (int selector, double benchAttenDb);
   void setTwoToneActive (bool on);
@@ -109,6 +110,7 @@ private:
   double benchAttenDb_ = 0.0;
   bool twoToneActive_ = false;
   QLabel * headerLabel_ = nullptr;
+  QLabel * multiTxLabel_ = nullptr;
   QLabel * statusLabel_ = nullptr;
   QLabel * txReadoutLabel_ = nullptr;
   QVector<QLabel *> alertLabels_;
@@ -141,6 +143,8 @@ private:
   QWidget * recentRow_ = nullptr;
   QLabel * recentTitle_ = nullptr;
   QVector<QLabel *> chips_;
+  QLabel * recentEmpty_ = nullptr;
+  QString themeKey_;
   QLabel * sessionLabel_ = nullptr;
   bool recentShow_ = true;
   int recentCount_ = 6;
@@ -151,7 +155,6 @@ private:
   std::vector<QsoSlot> lastSlots_;
   std::string lastCq_;
   bool hasSlots_ = false;
-  bool cardsDark_ = false;
   bool refreshingTheme_ = false;
 };
 
