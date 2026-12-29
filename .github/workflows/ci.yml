@@ -81,8 +81,8 @@ jobs:
       - name: Stage and Bundle DLLs
         run: |
           set -euo pipefail
-          APP_NAME=$(grep -E '^set \(OMNIJT_APP_NAME ' CMakeLists.txt | sed -E 's/.*"([^"]+)".*/\1/')
-          APP_VER=$(grep -E '^set \(OMNIJT_VERSION ' CMakeLists.txt | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_NAME=$(grep -E '^set \(OMNIJT_APP_NAME ' CMakeLists.txt | sed -E 's/^set \(OMNIJT_APP_NAME "([^"]+)".*/\1/')
+          APP_VER=$(grep -E '^set \(OMNIJT_VERSION ' CMakeLists.txt | sed -E 's/^set \(OMNIJT_VERSION "([^"]+)".*/\1/')
           STAGE_DIR="stage/${APP_NAME}-${APP_VER}-win64"
           rm -rf stage
           cmake --install build --prefix "${STAGE_DIR}"
@@ -91,12 +91,12 @@ jobs:
           cp -f /c/hamlib/bin/libhamlib*.dll "${STAGE_DIR}/bin/"
 
           # Deploy Qt5 runtime and plugins next to JTverse.exe
-          /ucrt64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
+          /ucrt64/bin/windeployqt-qt5.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
 
           # Copy all required UCRT64 runtime DLLs (Boost, FFTW, gfortran, libusb, stdc++, etc.)
           copy_deps() {
             local target="$1"
-            ldd "$target" 2>/dev/null | awk '/\/ucrt64\/bin\//{print $3}' | while read -r dll; do
+            (ldd "$target" 2>/dev/null || true) | awk '/\/ucrt64\/bin\//{print $3}' | while read -r dll; do
               if [ -f "$dll" ] && [ ! -f "${STAGE_DIR}/bin/$(basename "$dll")" ]; then
                 cp -f "$dll" "${STAGE_DIR}/bin/"
               fi
