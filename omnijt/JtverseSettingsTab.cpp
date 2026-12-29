@@ -45,7 +45,7 @@ namespace omnijt
         case PriorityRule::AvoidPileups: return QObject::tr ("Prefer CQ stations that fewer other stations are calling.");
         case PriorityRule::PotaSota: return QObject::tr ("Prefer stations calling CQ POTA, CQ SOTA or another special-event CQ.");
         case PriorityRule::Favorites: return QObject::tr ("Prefer callsigns on your favorites list below.");
-        case PriorityRule::FirstComeTiebreak: return QObject::tr ("When everything above ties, pick the station decoded first. Unchecked: the last decoded wins ties.");
+        case PriorityRule::FirstComeTiebreak: return QObject::tr ("Apply decode order at this position: the station decoded first in the period wins. When unticked, decode order is still the final tiebreak at the bottom.");
         }
       return QString ();
     }

@@ -104,7 +104,7 @@ RuleInfo const kRules[] = {
   {PriorityRule::AvoidPileups,      "AvoidPileups",      "Avoid pileups (fewest callers first)", false},
   {PriorityRule::PotaSota,          "PotaSota",          "POTA / SOTA / special event CQ", false},
   {PriorityRule::Favorites,         "Favorites",         "Favorites list", false},
-  {PriorityRule::FirstComeTiebreak, "FirstComeTiebreak", "First decoded wins ties", true},
+  {PriorityRule::FirstComeTiebreak, "FirstComeTiebreak", "First decoded wins ties", false},
 };
 
 std::string trimCopy (std::string const& s)
@@ -511,13 +511,15 @@ std::vector<int64_t> MultiQsoSequencer::rankKeys (DecodedInput const& c, size_t 
       keys.push_back (c.neededDxcc ? 1 : 0);
     }
 
-  bool firstCome = true;
+  // Decode order is always the final tiebreak, as in alpha2. When the
+  // FirstComeTiebreak rule is enabled and placed higher, it is applied at
+  // that position instead (same direction: earlier decode wins).
   std::string const from = stripBrackets (c.fromCall);
   for (auto const& entry : priority_.rules)
     {
       if (entry.rule == PriorityRule::FirstComeTiebreak)
         {
-          firstCome = entry.enabled;
+          if (entry.enabled) keys.push_back (-static_cast<int64_t> (order));
           continue;
         }
       if (!entry.enabled) continue;
@@ -567,9 +569,8 @@ std::vector<int64_t> MultiQsoSequencer::rankKeys (DecodedInput const& c, size_t 
       keys.push_back (val);
     }
 
-  // Final tiebreak: decode order within the period (first decoded wins when
-  // enabled; otherwise later decodes win).
-  keys.push_back (firstCome ? -static_cast<int64_t> (order) : static_cast<int64_t> (order));
+  // Final tiebreak: first decoded in the period wins.
+  keys.push_back (-static_cast<int64_t> (order));
   return keys;
 }
 

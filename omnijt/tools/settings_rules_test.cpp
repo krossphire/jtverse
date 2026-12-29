@@ -91,10 +91,10 @@ int main ()
     bool appendedOk = true;
     for (size_t i = 5; i < a.rules.size (); ++i)
       {
-        bool const want = (a.rules[i].rule == PriorityRule::LotwUser || a.rules[i].rule == PriorityRule::FirstComeTiebreak);
+        bool const want = (a.rules[i].rule == PriorityRule::LotwUser);
         if (a.rules[i].enabled != want) appendedOk = false;
       }
-    check (appendedOk, "appended rules disabled except LotwUser (and FirstComeTiebreak)");
+    check (appendedOk, "appended rules disabled except LotwUser");
     check (a.serialize ().rfind (alpha2, 0) == 0, "re-serialized string starts with the alpha2 string");
 
     auto b = PriorityConfig::deserialize ("Snr:0, Bogus:1 ,distance:1,Snr:1,NeededDxcc");
@@ -225,7 +225,14 @@ int main ()
     auto b = mk ("K5PO W2BBB FN31");
     check (runOnce (cfg, {a, b})[0] == "W1AAA", "FirstComeTiebreak enabled: first decoded wins tie");
     for (auto& e : cfg.rules) if (e.rule == PriorityRule::FirstComeTiebreak) e.enabled = false;
-    check (runOnce (cfg, {a, b})[0] == "W2BBB", "FirstComeTiebreak disabled: last decoded wins tie");
+    check (runOnce (cfg, {a, b})[0] == "W1AAA", "FirstComeTiebreak disabled: still first decoded wins (alpha2 behavior)");
+    // Enabled and placed above Distance: decode order beats distance.
+    PriorityConfig c2 = only (PriorityRule::Distance);
+    auto far = mk ("K5PO W1AAA FN31", -10, 12000);
+    auto near = mk ("K5PO W2BBB FN31", -10, 500);
+    check (runOnce (c2, {far, near})[0] == "W1AAA", "Distance alone: furthest first");
+    c2.rules.insert (c2.rules.begin (), {PriorityRule::FirstComeTiebreak, true});
+    check (runOnce (c2, {near, far})[0] == "W2BBB", "FirstComeTiebreak enabled above Distance: first decoded wins");
   }
   {
     // Rule order matters: Distance above Snr vs Snr above Distance.
