@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  windows-mingw64:
+  windows-ucrt64:
     runs-on: windows-latest
     defaults:
       run:
@@ -16,34 +16,49 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2 (MINGW64)
+      - name: Setup MSYS2 (UCRT64)
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          pacboy: >-
-            gcc:p
-            gcc-fortran:p
-            cmake:p
-            ninja:p
-            pkgconf:p
-            qt5-base:p
-            qt5-multimedia:p
-            qt5-serialport:p
-            qt5-websockets:p
-            qt5-tools:p
-            qt5-activeqt:p
-            boost:p
-            fftw:p
-            hamlib:p
-            libusb:p
-            portaudio:p
+          install: >-
+            unzip
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-qt5-multimedia
+            mingw-w64-ucrt-x86_64-qt5-serialport
+            mingw-w64-ucrt-x86_64-qt5-websockets
+            mingw-w64-ucrt-x86_64-qt5-tools
+            mingw-w64-ucrt-x86_64-qt5-activeqt
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-portaudio
+
+      - name: Install Hamlib 4.7.2 (win64)
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-w64-4.7.2.zip -o /tmp/hamlib.zip
+          rm -rf /c/hamlib
+          unzip -q /tmp/hamlib.zip -d /tmp/hamlib-extract
+          mv /tmp/hamlib-extract/hamlib-w64-4.7.2 /c/hamlib
+          cp -f /c/hamlib/lib/gcc/libhamlib.dll.a /c/hamlib/lib/libhamlib.dll.a
+          rm -rf /tmp/hamlib.zip /tmp/hamlib-extract
+          ls -la /c/hamlib/bin /c/hamlib/lib
 
       - name: Configure
         run: |
           set -euo pipefail
+          export PATH="/c/hamlib/bin:$PATH"
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="C:/hamlib;C:/msys64/ucrt64" \
+            -DHamlib_INCLUDE_DIR="C:/hamlib/include" \
+            -DHamlib_LIBRARY="C:/hamlib/lib/libhamlib.dll.a" \
             -DWSJT_GENERATE_DOCS=OFF \
             -DWSJT_SKIP_MANPAGES=ON \
             -DWSJT_BUILD_UTILS=OFF \
@@ -64,28 +79,28 @@ jobs:
           cmake --install build --prefix "${STAGE_DIR}"
 
           cp -f NOTICE.md COPYING "${STAGE_DIR}/"
+          cp -f /c/hamlib/bin/*.dll "${STAGE_DIR}/bin/"
 
           # Deploy Qt5 runtime and plugins next to Omni-JT.exe
-          /mingw64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
+          /ucrt64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
 
-          # Copy all required MSYS2/MinGW64 runtime DLLs (Boost, FFTW, Hamlib, gfortran, libusb, etc.)
+          # Copy all required UCRT64 runtime DLLs (Boost, FFTW, gfortran, libusb, stdc++, etc.)
           copy_deps() {
             local target="$1"
-            ldd "$target" 2>/dev/null | awk '/\/mingw64\/bin\//{print $3}' | while read -r dll; do
+            ldd "$target" 2>/dev/null | awk '/\/ucrt64\/bin\//{print $3}' | while read -r dll; do
               if [ -f "$dll" ] && [ ! -f "${STAGE_DIR}/bin/$(basename "$dll")" ]; then
                 cp -f "$dll" "${STAGE_DIR}/bin/"
               fi
             done
           }
 
-          # Iterate twice to pick up transitive DLL dependencies
-          for pass in 1 2; do
+          for pass in 1 2 3; do
             for f in "${STAGE_DIR}"/bin/*.exe "${STAGE_DIR}"/bin/*.dll; do
               [ -f "$f" ] && copy_deps "$f"
             done
           done
 
-          ls -la "${STAGE_DIR}/bin" | head -n 40
+          ls -la "${STAGE_DIR}/bin" | head -n 50
           echo "ZIP_NAME=${APP_NAME}-${APP_VER}-win64.zip" >> "$GITHUB_ENV"
           echo "STAGE_DIR=${STAGE_DIR}" >> "$GITHUB_ENV"
 
