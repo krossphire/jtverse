@@ -468,10 +468,9 @@ std::string MultiQsoSequencer::upperTrim (std::string const& s)
 
 std::string MultiQsoSequencer::stripBrackets (std::string const& s)
 {
-  auto t = upperTrim (s);
-  if (t.size () >= 2 && t.front () == '<' && t.back () == '>')
-    return t.substr (1, t.size () - 2);
-  return t;
+  // alpha4: normalized base call, so K1ABC/P, VE3/K1ABC and <K1ABC> all
+  // compare equal to K1ABC (dupe gate, active-slot matching, replies).
+  return normalizeCall (s);
 }
 
 std::string MultiQsoSequencer::makeWorkedKey (std::string const& call,
@@ -479,15 +478,18 @@ std::string MultiQsoSequencer::makeWorkedKey (std::string const& call,
                                               std::string const& mode,
                                               std::string const& utcDay)
 {
-  return toUpper (call) + "|" + toUpper (band) + "|" + toUpper (mode) + "|" + utcDay;
+  (void) utcDay;
+  return WorkedIndex::key (call, band, mode);
 }
 
 bool MultiQsoSequencer::isCallActive (std::string const& call) const
 {
+  std::string const base = normalizeCall (call);
   for (auto const& s : slots_)
     {
-      if (!s.isEmpty () && s.call == call) return true;
+      if (!s.isEmpty () && normalizeCall (s.call) == base) return true;
     }
+  if (hasNext_ && nextStorage_.call == base) return true;
   return false;
 }
 
@@ -696,9 +698,21 @@ bool MultiQsoSequencer::isDupe (DecodedInput const& d, std::string const& from,
                                std::string const& band, std::string const& mode,
                                int64_t nowUtcSec) const
 {
-  // Dupe = same call, same band, same mode, same UTC day.
-  if (d.dupeOnBandMode) return true; // imported log, filtered to today's UTC day by the caller
-  return sessionWorked_.count (makeWorkedKey (from, band, mode, utcDayOf (nowUtcSec))) > 0;
+  // Dupe = same base call, same band, same mode, worked within the dupe window
+  // (default rolling 24 h; 0 = any time in the log). Imported log and session.
+  if (d.dupeOnBandMode) return true; // legacy flag from older callers
+  if (withinDupeWindow (d.logLastWorkedUtcSec, nowUtcSec, dupeWindowDays_)) return true;
+  return isSessionDupe (from, band, mode, nowUtcSec);
+}
+
+int64_t MultiQsoSequencer::sessionLastWorked (std::string const& call, std::string const& band, std::string const& mode) const
+{
+  return sessionWorked_.lastWorked (call, band, mode);
+}
+
+bool MultiQsoSequencer::isSessionDupe (std::string const& call, std::string const& band, std::string const& mode, int64_t nowUtcSec) const
+{
+  return withinDupeWindow (sessionWorked_.lastWorked (call, band, mode), nowUtcSec, dupeWindowDays_);
 }
 
 int MultiQsoSequencer::findBumpableSlot () const
@@ -713,6 +727,7 @@ int MultiQsoSequencer::findBumpableSlot () const
       auto const& s = slots_[static_cast<size_t> (i)];
       if (s.isEmpty ()) continue;
       if (s.neededDxcc) continue;
+      if (s.pinned || s.paused) continue;   // alpha4: operator picks are never auto-bumped
       if (s.step != QsoStep::Grid && s.step != QsoStep::Report) continue;
       int st = static_cast<int> (s.step);
       if (bestIdx < 0 || st < bestStep || (st == bestStep && s.tries > mostTries))
@@ -735,15 +750,28 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
 
   // Clear slots that finished (Logged) on the previous period so they can refill.
+  // alpha4: the finished QSO moves to the Recent row now.
   for (auto& s : slots_)
     {
       if (s.step == QsoStep::Logged)
         {
           int idx = s.index;
+          for (auto it = heldLogged_.begin (); it != heldLogged_.end (); ++it)
+            {
+              if (normalizeCall (it->call) == normalizeCall (s.call))
+                {
+                  result.released.push_back (*it);
+                  heldLogged_.erase (it);
+                  break;
+                }
+            }
           s = QsoSlot {};
           s.index = idx;
         }
     }
+
+  // alpha4: a manual pick waiting in Next takes the first slot that frees up.
+  promoteNext (nowUtcSec, &result);
 
   // Step 1: Advance existing active slots from decodes directed to myCall.
   std::vector<bool> slotAdvanced (static_cast<size_t> (maxQsos_), false);
@@ -758,7 +786,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         {
           auto& s = slots_[static_cast<size_t> (i)];
           if (s.isEmpty () || s.step == QsoStep::Logged) continue;
-          if (s.call != from) continue;
+          if (normalizeCall (s.call) != from) continue;
 
           s.snr = d.snr;
           s.freqHz = d.freqHz;
@@ -813,7 +841,11 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.timeOnUtcSec = s.timeOnUtcSec;
               q.timeOffUtcSec = nowUtcSec;
               result.completed.push_back (q);
-              sessionWorked_.insert (makeWorkedKey (s.call, band, mode, utcDayOf (nowUtcSec)));
+              q.newDxcc = s.neededDxcc;
+              q.newBand = s.neededDxccOnBand;
+              q.newCall = s.newCall;
+              sessionWorked_.note (s.call, band, mode, nowUtcSec);
+              heldLogged_.push_back (q);
               SequencerEventInfo ev;
               ev.type = "complete";
               ev.slot = i;
@@ -834,6 +866,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       auto& s = slots_[static_cast<size_t> (i)];
       if (s.isEmpty () || s.step == QsoStep::Logged) continue;
       if (slotAdvanced[static_cast<size_t> (i)]) continue;
+      if (s.paused) continue;   // alpha4: paused slots are not counted toward the retry limit
 
       if (s.tries >= maxTries_)
         {
@@ -901,7 +934,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       // candidate list, so they can neither be picked nor bumped in.
       if (isDupe (d, from, band, mode, nowUtcSec)) continue;
       if (isCallActive (from)) continue;
-      if (priority_.blocklist.count (from) > 0) continue;
+      if (priority_.blocklist.count (from) > 0 || priority_.blocklist.count (normalizeCall (d.fromCall)) > 0) continue;
       if (!seenInPeriod.insert (from).second) continue;
 
       if (mode_ == SequencerMode::Run)
@@ -971,6 +1004,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
             ev.call = slots_[static_cast<size_t> (bumpIdx)].call;
             ev.score = static_cast<double> (candidates[candIdx].score);
             ev.reason = "needed DXCC replaced " + bumped;
+            ev.other = bumped;
             ev.message = slots_[static_cast<size_t> (bumpIdx)].nextTxMessage;
             ev.retries = slots_[static_cast<size_t> (bumpIdx)].tries;
             ev.txParity = txParity;

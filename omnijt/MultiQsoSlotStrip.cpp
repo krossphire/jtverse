@@ -2,8 +2,15 @@
 
 #include "MultiQsoSlotStrip.hpp"
 
+#include <QDateTime>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -15,6 +22,12 @@ constexpr char const * kStepShortNames[5] = {
   "Grid", "Rpt", "R-Rpt", "RR73", "Log"
 };
 
+constexpr int kFlashMs = 5000;          // red warning flash duration
+constexpr int64_t kFadeSeconds = 180;   // alert lines fade after 3 minutes
+constexpr int kChipFlashMs = 4000;
+
+QString esc (QString const& s) { return s.toHtmlEscaped (); }
+
 } // namespace
 
 MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
@@ -23,17 +36,38 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   setFrameShape (QFrame::StyledPanel);
   setFrameShadow (QFrame::Sunken);
   setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Fixed);
+  setAcceptDrops (true);
 
-  auto * root = new QHBoxLayout (this);
-  root->setContentsMargins (6, 4, 6, 4);
+  auto * outer = new QVBoxLayout (this);
+  outer->setContentsMargins (6, 4, 6, 4);
+  outer->setSpacing (3);
+
+  topRow_ = new QWidget (this);
+  auto * root = new QHBoxLayout (topRow_);
+  root->setContentsMargins (0, 0, 0, 0);
   root->setSpacing (6);
 
-  headerLabel_ = new QLabel (this);
-  headerLabel_->setAlignment (Qt::AlignVCenter | Qt::AlignLeft);
-  headerLabel_->setMinimumWidth (92);
-  headerLabel_->setStyleSheet (QStringLiteral (
-    "QLabel { font-size: 10px; font-weight: bold; color: palette(windowText); }"));
-  root->addWidget (headerLabel_);
+  // Left header column: title, compact SIM/LogQ line, 4 alert lines.
+  headerBox_ = new QFrame (topRow_);
+  headerBox_->setFixedWidth (250);
+  headerBox_->setFrameShape (QFrame::NoFrame);
+  auto * hb = new QVBoxLayout (headerBox_);
+  hb->setContentsMargins (4, 2, 4, 2);
+  hb->setSpacing (0);
+  headerLabel_ = new QLabel (headerBox_);
+  headerLabel_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
+  hb->addWidget (headerLabel_);
+  statusLabel_ = new QLabel (headerBox_);
+  hb->addWidget (statusLabel_);
+  for (int i = 0; i < 4; ++i)
+    {
+      auto * l = new QLabel (headerBox_);
+      l->setTextFormat (Qt::PlainText);
+      hb->addWidget (l);
+      alertLabels_.push_back (l);
+    }
+  hb->addStretch (1);
+  root->addWidget (headerBox_);
 
   cards_.resize (3);
   for (int i = 0; i < 3; ++i)
@@ -42,7 +76,59 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
       root->addWidget (cards_[i].frame, 1);
     }
 
+  // Next spot at the end of the strip.
+  nextFrame_ = new QFrame (topRow_);
+  nextFrame_->setFixedWidth (120);
+  nextFrame_->setFrameShape (QFrame::Box);
+  auto * nl = new QVBoxLayout (nextFrame_);
+  nl->setContentsMargins (4, 3, 4, 3);
+  nextLabel_ = new QLabel (nextFrame_);
+  nextLabel_->setAlignment (Qt::AlignCenter);
+  nextLabel_->setWordWrap (true);
+  nl->addWidget (nextLabel_);
+  root->addWidget (nextFrame_);
+
+  outer->addWidget (topRow_);
+
+  // Recent row.
+  recentRow_ = new QWidget (this);
+  auto * rr = new QHBoxLayout (recentRow_);
+  rr->setContentsMargins (0, 0, 0, 0);
+  rr->setSpacing (4);
+  recentTitle_ = new QLabel (QStringLiteral ("Recent:"), recentRow_);
+  recentTitle_->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: #555555; }"));
+  rr->addWidget (recentTitle_);
+  for (int i = 0; i < 6; ++i)
+    {
+      auto * chip = new QLabel (recentRow_);
+      chip->setTextFormat (Qt::RichText);
+      chip->setFixedHeight (20);
+      chip->setCursor (Qt::PointingHandCursor);
+      chip->installEventFilter (this);
+      rr->addWidget (chip);
+      chips_.push_back (chip);
+    }
+  rr->addStretch (1);
+  sessionLabel_ = new QLabel (recentRow_);
+  sessionLabel_->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; color: #333333; }"));
+  rr->addWidget (sessionLabel_);
+  outer->addWidget (recentRow_);
+
+  flashTimer_ = new QTimer (this);
+  flashTimer_->setSingleShot (true);
+  connect (flashTimer_, &QTimer::timeout, this, [this] () { flashing_ = false; refreshAlerts (); });
+  fadeTimer_ = new QTimer (this);
+  fadeTimer_->setInterval (20000);
+  connect (fadeTimer_, &QTimer::timeout, this, [this] () { refreshAlerts (); });
+  fadeTimer_->start ();
+  chipTimer_ = new QTimer (this);
+  chipTimer_->setSingleShot (true);
+  connect (chipTimer_, &QTimer::timeout, this, [this] () { flashChip_ = -1; refreshRecent (); });
+
+  setNext (QString {}, false, 0);
   refreshHeader ();
+  refreshAlerts ();
+  refreshRecent ();
   setSlotCount (1);
 }
 
@@ -53,6 +139,9 @@ void MultiQsoSlotStrip::buildCard (int index)
   c.frame->setFrameShape (QFrame::Box);
   c.frame->setFrameShadow (QFrame::Plain);
   c.frame->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Fixed);
+  c.frame->setAcceptDrops (true);
+  c.frame->installEventFilter (this);
+  c.frame->setToolTip (tr ("Right-click to drop or pause this QSO. Drag a decode here to put that station in this slot."));
 
   auto * vbox = new QVBoxLayout (c.frame);
   vbox->setContentsMargins (6, 3, 6, 3);
@@ -64,6 +153,7 @@ void MultiQsoSlotStrip::buildCard (int index)
   topRow->setSpacing (5);
 
   c.callLabel = new QLabel (QStringLiteral ("Slot %1: Waiting").arg (index + 1), c.frame);
+  c.callLabel->setTextFormat (Qt::RichText);
   c.callLabel->setStyleSheet (QStringLiteral ("QLabel { font-weight: bold; font-size: 11px; }"));
   topRow->addWidget (c.callLabel);
 
@@ -104,19 +194,33 @@ void MultiQsoSlotStrip::buildCard (int index)
     "QLabel { font-family: monospace; font-size: 10px; color: #666666; }"));
   vbox->addWidget (c.txLabel);
 
+  for (auto * child : c.frame->findChildren<QLabel *> ())
+    {
+      child->setAcceptDrops (false);
+      child->installEventFilter (this);
+      child->setAttribute (Qt::WA_TransparentForMouseEvents, false);
+    }
+
   cards_[index] = c;
 }
 
 void MultiQsoSlotStrip::setSlotCount (int maxQsos)
 {
   slotCount_ = std::max (1, std::min (3, maxQsos));
-  bool show = (slotCount_ > 1);
-  setVisible (show);
   for (int i = 0; i < 3; ++i)
     {
       cards_[i].frame->setVisible (i < slotCount_);
     }
   refreshHeader ();
+  refreshVisibility ();
+}
+
+void MultiQsoSlotStrip::refreshVisibility ()
+{
+  bool const multi = slotCount_ > 1;
+  topRow_->setVisible (multi);
+  recentRow_->setVisible (recentShow_);
+  setVisible (multi || recentShow_);
 }
 
 void MultiQsoSlotStrip::setUseMiles (bool miles)
@@ -139,17 +243,285 @@ void MultiQsoSlotStrip::setLogQueuePending (int pending, int totalSimLogged)
 
 void MultiQsoSlotStrip::refreshHeader ()
 {
-  QString text = QStringLiteral ("Multi-QSO (%1)").arg (slotCount_);
-  if (simulated_)
-    {
-      text += QStringLiteral ("\nRX-only SIM");
-    }
+  headerLabel_->setText (QStringLiteral ("Multi-QSO (%1)").arg (slotCount_));
+  QString st;
+  if (simulated_) st += QStringLiteral ("RX-only SIM");
   if (queuePending_ > 0 || totalSimLogged_ > 0)
     {
-      text += QStringLiteral ("\nLogQ:%1 Sim:%2").arg (queuePending_).arg (totalSimLogged_);
+      if (!st.isEmpty ()) st += QStringLiteral ("  ");
+      st += QStringLiteral ("LogQ:%1 Sim:%2").arg (queuePending_).arg (totalSimLogged_);
     }
-  headerLabel_->setText (text);
+  statusLabel_->setText (st);
+  statusLabel_->setVisible (!st.isEmpty ());
+  refreshAlerts ();
 }
+
+// ---------------------------------------------------------------- alerts
+
+void MultiQsoSlotStrip::postAlert (AlertLevel level, QString const& text, int64_t utcSec)
+{
+  AlertLine a;
+  a.utc = utcSec;
+  a.text = text;
+  a.level = level;
+  alerts_.insert (alerts_.begin (), a);
+  if (alerts_.size () > 50) alerts_.resize (50);
+  history_.prepend (QString::fromStdString (utcHhMm (utcSec)) + QLatin1Char (' ') + text);
+  if (history_.size () > 500) history_.removeLast ();
+  if (level == AlertLevel::Warning)
+    {
+      flashing_ = true;
+      if (!frozen_) flashTimer_->start (kFlashMs);
+    }
+  refreshAlerts ();
+}
+
+void MultiQsoSlotStrip::refreshAlerts ()
+{
+  int64_t const now = QDateTime::currentSecsSinceEpoch ();
+  QString const titleStyle = flashing_
+    ? QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: #ffffff; background: transparent; }")
+    : QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: palette(windowText); background: transparent; }");
+  headerLabel_->setStyleSheet (titleStyle);
+  statusLabel_->setStyleSheet (flashing_
+    ? QStringLiteral ("QLabel { font-size: 9px; color: #ffffff; background: transparent; }")
+    : QStringLiteral ("QLabel { font-size: 9px; color: #555555; background: transparent; }"));
+  headerBox_->setStyleSheet (flashing_
+    ? QStringLiteral ("QFrame { background-color: #c62828; border-radius: 3px; }")
+    : QStringLiteral ("QFrame { background-color: transparent; }"));
+
+  int shown = 0;
+  for (auto const& a : alerts_)
+    {
+      if (shown >= alertLabels_.size ()) break;
+      if (!frozen_ && now - a.utc > kFadeSeconds) continue;
+      QString color = QStringLiteral ("#777777");
+      if (a.level == AlertLevel::Attention) color = QStringLiteral ("#b26a00");
+      if (a.level == AlertLevel::Warning) color = QStringLiteral ("#b71c1c");
+      if (flashing_) color = QStringLiteral ("#ffffff");
+      auto * l = alertLabels_[shown++];
+      l->setText (QString::fromStdString (utcHhMm (a.utc)) + QLatin1Char (' ') + a.text);
+      l->setStyleSheet (QStringLiteral ("QLabel { font-size: 9px; color: %1; background: transparent; %2 }")
+                          .arg (color, a.level == AlertLevel::Warning ? QStringLiteral ("font-weight: bold;") : QString {}));
+      l->setVisible (true);
+    }
+  for (int i = shown; i < alertLabels_.size (); ++i)
+    {
+      alertLabels_[i]->clear ();
+      alertLabels_[i]->setVisible (false);
+    }
+
+  QString tip = tr ("Session alerts (newest first)");
+  int n = 0;
+  for (auto const& h : history_)
+    {
+      if (n++ >= 60) break;
+      tip += QLatin1Char ('\n') + h;
+    }
+  if (history_.isEmpty ()) tip += QStringLiteral ("\n(none yet)");
+  headerBox_->setToolTip (tip);
+}
+
+void MultiQsoSlotStrip::freezeTimersForShot ()
+{
+  frozen_ = true;
+  flashTimer_->stop ();
+  fadeTimer_->stop ();
+  chipTimer_->stop ();
+}
+
+// ---------------------------------------------------------------- Next
+
+void MultiQsoSlotStrip::setNext (QString const& call, bool cycleWait, int txParity)
+{
+  nextCall_ = call;
+  nextCycle_ = cycleWait;
+  nextParity_ = txParity;
+  if (call.isEmpty ())
+    {
+      nextLabel_->setText (QStringLiteral ("Next: -"));
+      nextFrame_->setStyleSheet (QStringLiteral (
+        "QFrame { background-color: #f4f4f4; border: 1px dashed #c0c0c0; border-radius: 3px; }"
+        "QLabel { border: none; background: transparent; font-size: 10px; color: #999999; }"));
+    }
+  else
+    {
+      QString t = QStringLiteral ("Next: %1").arg (call);
+      if (cycleWait) t += QStringLiteral ("\nwaiting for %1").arg (txParity == 0 ? QStringLiteral ("even") : QStringLiteral ("odd"));
+      nextLabel_->setText (t);
+      nextFrame_->setStyleSheet (cycleWait
+        ? QStringLiteral ("QFrame { background-color: #fff8e1; border: 1px solid #b26a00; border-radius: 3px; }"
+                          "QLabel { border: none; background: transparent; font-size: 10px; font-weight: bold; color: #7a4a00; }")
+        : QStringLiteral ("QFrame { background-color: #e3f2fd; border: 1px solid #1976d2; border-radius: 3px; }"
+                          "QLabel { border: none; background: transparent; font-size: 10px; font-weight: bold; color: #0d47a1; }"));
+    }
+}
+
+// ---------------------------------------------------------------- Recent
+
+void MultiQsoSlotStrip::setRecentSettings (bool show, int count)
+{
+  recentShow_ = show;
+  recentCount_ = std::max (3, std::min (6, count));
+  refreshRecent ();
+  refreshVisibility ();
+}
+
+void MultiQsoSlotStrip::setRecent (RecentList const& recent)
+{
+  recent_ = recent;
+  refreshRecent ();
+}
+
+void MultiQsoSlotStrip::flashRecentChip (QString const& call)
+{
+  int const idx = recent_.findChip (call.toStdString (), recentCount_);
+  if (idx < 0) return;
+  flashChip_ = idx;
+  refreshRecent ();
+  if (!frozen_) chipTimer_->start (kChipFlashMs);
+}
+
+void MultiQsoSlotStrip::refreshRecent ()
+{
+  auto const chips = recent_.chips (recentCount_);
+  for (int i = 0; i < 6; ++i)
+    {
+      auto * chip = chips_[i];
+      if (i >= recentCount_) { chip->setVisible (false); continue; }
+      chip->setVisible (true);
+      if (static_cast<size_t> (i) >= chips.size ())
+        {
+          chip->setText (QStringLiteral ("<span style='color:#aaaaaa'>-</span>"));
+          chip->setStyleSheet (QStringLiteral ("QLabel { font-size: 10px; border: 1px dashed #d0d0d0; border-radius: 3px; padding: 1px 5px; background: #f7f7f7; }"));
+          chip->setToolTip (QString {});
+          chip->setProperty ("call", QString {});
+          continue;
+        }
+      auto const& e = chips[static_cast<size_t> (i)];
+      QString t = QStringLiteral ("<b>%1</b> %2 %3").arg (esc (QString::fromStdString (e.call)),
+                                                       esc (QString::fromStdString (e.band)),
+                                                       QString::fromStdString (utcHhMm (e.timeUtcSec)));
+      auto badge = [] (char const * text, char const * bg) {
+        return QStringLiteral (" <span style='background-color:%1; color:#ffffff;'>&nbsp;%2&nbsp;</span>").arg (QLatin1String (bg), QLatin1String (text));
+      };
+      // Same colors as the slot cards: needed DXCC red border (#c62828), band blue.
+      if (e.newDxcc) t += badge ("NEW DXCC", "#c62828");
+      else if (e.newBand) t += badge ("NEW BAND", "#4a6fa5");
+      if (e.newCall) t += badge ("NEW CALL", "#2e7d32");
+      if (e.simulated) t += badge ("SIM", "#757575");
+      chip->setText (t);
+      bool const flash = (i == flashChip_);
+      chip->setStyleSheet (flash
+        ? QStringLiteral ("QLabel { font-size: 10px; border: 2px solid #c62828; border-radius: 3px; padding: 0px 4px; background: #ffcdd2; }")
+        : QStringLiteral ("QLabel { font-size: 10px; border: 1px solid #b0b0b0; border-radius: 3px; padding: 1px 5px; background: #ffffff; }"));
+      QString tip = QString::fromStdString (e.call);
+      if (!e.country.empty ()) tip += QStringLiteral ("  ") + QString::fromStdString (e.country);
+      if (!e.grid.empty ()) tip += QStringLiteral ("\nGrid: ") + QString::fromStdString (e.grid);
+      if (e.distanceKm > 0.5)
+        {
+          int d = useMiles_ ? static_cast<int> (std::lround (e.distanceKm * 0.621371)) : static_cast<int> (std::lround (e.distanceKm));
+          tip += QStringLiteral ("\nDistance: %1 %2").arg (d).arg (useMiles_ ? QStringLiteral ("mi") : QStringLiteral ("km"));
+        }
+      tip += QStringLiteral ("\nReports: sent %1, rcvd %2").arg (QString::fromStdString (e.rptSent), QString::fromStdString (e.rptRcvd));
+      tip += QStringLiteral ("\n%1 %2  %3 UTC").arg (QString::fromStdString (e.band), QString::fromStdString (e.mode),
+                                                    QString::fromStdString (utcHhMm (e.timeUtcSec)));
+      tip += tr ("\nDouble-click to open QRZ");
+      chip->setToolTip (tip);
+      chip->setProperty ("call", QString::fromStdString (e.baseCall));
+    }
+  sessionLabel_->setText (QStringLiteral ("Session: %1 QSO%2, %3 new DXCC")
+                            .arg (recent_.sessionQsos ())
+                            .arg (recent_.sessionQsos () == 1 ? QString {} : QStringLiteral ("s"))
+                            .arg (recent_.sessionNewDxcc ()));
+}
+
+// ---------------------------------------------------------------- events
+
+int MultiQsoSlotStrip::slotForWidget (QObject * w) const
+{
+  for (int i = 0; i < 3; ++i)
+    {
+      if (w == cards_[i].frame) return i;
+      if (auto * lbl = qobject_cast<QWidget *> (w))
+        {
+          if (cards_[i].frame && cards_[i].frame->isAncestorOf (lbl)) return i;
+        }
+    }
+  return -1;
+}
+
+void MultiQsoSlotStrip::showCardMenu (int slot, QPoint const& globalPos)
+{
+  if (slot < 0 || slot >= slotCount_) return;
+  QMenu menu (this);
+  QAction * pause = menu.addAction (cards_[slot].frame->property ("paused").toBool () ? tr ("Resume this QSO") : tr ("Pause this QSO"));
+  QAction * drop = menu.addAction (tr ("Drop this QSO"));
+  QAction * chosen = menu.exec (globalPos);
+  if (chosen == drop) Q_EMIT dropSlotRequested (slot);
+  else if (chosen == pause) Q_EMIT pauseSlotRequested (slot);
+}
+
+bool MultiQsoSlotStrip::eventFilter (QObject * watched, QEvent * event)
+{
+  if (event->type () == QEvent::MouseButtonDblClick)
+    {
+      for (auto * chip : chips_)
+        {
+          if (watched == chip)
+            {
+              QString const call = chip->property ("call").toString ();
+              if (!call.isEmpty ()) Q_EMIT recentChipActivated (call);
+              return true;
+            }
+        }
+    }
+  int const slot = slotForWidget (watched);
+  if (slot >= 0)
+    {
+      if (event->type () == QEvent::MouseButtonRelease)
+        {
+          auto * me = static_cast<QMouseEvent *> (event);
+          if (me->button () == Qt::RightButton)
+            {
+              showCardMenu (slot, me->globalPos ());
+              return true;
+            }
+        }
+      if (event->type () == QEvent::DragEnter || event->type () == QEvent::DragMove)
+        {
+          auto * de = static_cast<QDragEnterEvent *> (event);
+          if (de->mimeData ()->hasText ()) { de->acceptProposedAction (); return true; }
+        }
+      if (event->type () == QEvent::Drop)
+        {
+          auto * de = static_cast<QDropEvent *> (event);
+          if (de->mimeData ()->hasText ())
+            {
+              de->acceptProposedAction ();
+              Q_EMIT decodeDroppedOnSlot (slot, de->mimeData ()->text ());
+              return true;
+            }
+        }
+    }
+  return QFrame::eventFilter (watched, event);
+}
+
+void MultiQsoSlotStrip::dragEnterEvent (QDragEnterEvent * event)
+{
+  if (event->mimeData ()->hasText ()) event->acceptProposedAction ();
+}
+
+void MultiQsoSlotStrip::dropEvent (QDropEvent * event)
+{
+  if (event->mimeData ()->hasText ())
+    {
+      event->acceptProposedAction ();
+      Q_EMIT decodeDroppedOnSlot (-1, event->mimeData ()->text ());
+    }
+}
+
+// ---------------------------------------------------------------- slots
 
 void MultiQsoSlotStrip::updateSlots (std::vector<QsoSlot> const& qsoSlots, std::string const& cqMessage)
 {
@@ -171,6 +543,7 @@ void MultiQsoSlotStrip::updateSlots (std::vector<QsoSlot> const& qsoSlots, std::
 void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::string const& cqMessage)
 {
   auto& c = cards_[index];
+  c.frame->setProperty ("paused", slot.paused);
 
   if (slot.isEmpty ())
     {
@@ -206,13 +579,18 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   QString borderCol = isLogged ? QStringLiteral ("#2e7d32")
                     : (slot.neededDxcc ? QStringLiteral ("#c62828") : QStringLiteral ("#4a6fa5"));
   QString bgCol = isLogged ? QStringLiteral ("#e8f5e9") : QStringLiteral ("#ffffff");
+  if (slot.paused) bgCol = QStringLiteral ("#fff8e1");
 
   c.frame->setStyleSheet (QStringLiteral (
     "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }").arg (bgCol, borderCol));
 
-  QString callText = QString::fromStdString (slot.call);
+  QString callText = esc (QString::fromStdString (slot.call));
+  if (isLogged) callText = QStringLiteral ("&#10004; ") + callText;
+  if (slot.pinned) callText += QStringLiteral (" <span style='color:#0d47a1;'>[PIN]</span>");
   if (slot.neededDxcc) callText += QStringLiteral (" [DXCC]");
   else if (slot.neededDxccOnBand) callText += QStringLiteral (" [Bnd]");
+  if (slot.manualDupe) callText += QStringLiteral (" <span style='background-color:#c62828; color:#ffffff;'>&nbsp;DUPE&nbsp;</span>");
+  if (slot.paused) callText += QStringLiteral (" <span style='background-color:#b26a00; color:#ffffff;'>&nbsp;PAUSED&nbsp;</span>");
   c.callLabel->setText (callText);
   c.callLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-weight: bold; font-size: 11px; color: #111111; border: none; background: transparent; }"));
@@ -229,7 +607,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
       int d = useMiles_
         ? static_cast<int> (std::lround (slot.distanceKm * 0.621371))
         : static_cast<int> (std::lround (slot.distanceKm));
-      if (!meta.isEmpty ()) meta += QStringLiteral (" · ");
+      if (!meta.isEmpty ()) meta += QStringLiteral (" \u00b7 ");
       meta += QStringLiteral ("%1%2").arg (d).arg (useMiles_ ? QStringLiteral ("mi") : QStringLiteral ("km"));
     }
   c.metaLabel->setText (meta);
@@ -258,7 +636,11 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
     }
 
   QString txText;
-  if (!slot.nextTxMessage.empty ())
+  if (slot.paused)
+    {
+      txText = QStringLiteral ("Paused (right-click to resume)");
+    }
+  else if (!slot.nextTxMessage.empty ())
     {
       txText = QStringLiteral ("Would TX: %1  (try %2/3)")
                  .arg (QString::fromStdString (slot.nextTxMessage))

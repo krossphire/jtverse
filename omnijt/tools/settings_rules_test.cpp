@@ -354,13 +354,13 @@ int main ()
       check (std::find (c.begin (), c.end (), "W1AAA") == c.end (), "Run: session dupe W1AAA not picked again the same UTC day");
       check (c[0] == "W2BBB" || c[1] == "W2BBB", "Run: other caller W2BBB still picked");
     }
-    // Run: same call after UTC midnight is not a dupe.
+    // alpha4: rolling window replaces the UTC day. Worked 23:48, checked 00:03 next day = 15 min later -> still a dupe.
     {
       MultiQsoSequencer seq (2);
       setup (seq);
       completeOne (seq, "W1AAA", beforeMidnight - 600, "20m");
       auto r = seq.processPeriod ({mk ("K5PO W1AAA FN31")}, 0, afterMidnight, "20m", "FT8");
-      check (calls (r)[0] == "W1AAA", "Run: W1AAA worked before UTC midnight can be picked after midnight");
+      check (calls (r)[0].empty (), "Run: W1AAA worked 15 min before UTC midnight is still a dupe after midnight (rolling 24 h)");
     }
     // Run: same call same day but different band is not a dupe.
     {
@@ -392,7 +392,7 @@ int main ()
       auto d2 = mk ("CQ W2BBB FN31");   // worked on a previous UTC day: flag false
       auto r = seq.processPeriod ({d1, d2}, 0, beforeMidnight, "20m", "FT8");
       auto c = calls (r);
-      check (std::find (c.begin (), c.end (), "W1AAA") == c.end (), "Hunt: log dupe today skipped");
+      check (std::find (c.begin (), c.end (), "W1AAA") == c.end (), "Hunt: log dupe within the window skipped");
       check (c[0] == "W2BBB", "Hunt: station worked on a previous UTC day is allowed");
     }
     // Hunt: session completion counts immediately.
@@ -406,7 +406,7 @@ int main ()
       auto r = seq.processPeriod ({mk ("CQ W1AAA FN31")}, 0, beforeMidnight, "20m", "FT8");
       check (calls (r)[0].empty (), "Hunt: station completed this session not picked again the same UTC day");
       auto r2 = seq.processPeriod ({mk ("CQ W1AAA FN31")}, 0, afterMidnight, "20m", "FT8");
-      check (calls (r2)[0] == "W1AAA", "Hunt: same station allowed after UTC midnight");
+      check (calls (r2)[0].empty (), "Hunt: station worked 15 min before UTC midnight still a dupe after midnight (rolling 24 h)");
     }
   }
 

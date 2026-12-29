@@ -1,6 +1,7 @@
 // JTverse, GPL-3, derived from WSJT-X/WSJT-Z
 
 #include "omnijt/JtverseSettingsTab.hpp"
+#include "omnijt/Alpha4Common.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -99,6 +100,14 @@ namespace omnijt
     m_simUdp = new QCheckBox (tr ("Send simulated QSOs to UDP logger"), mq);
     m_simUdp->setToolTip (tr ("Off by default. When off, simulated QSOs are written only to sim_qsos.adi in the JTverse data folder and never reach your log or QLog."));
     mqForm->addRow (QString (), m_simUdp);
+
+    m_showRecent = new QCheckBox (tr ("Show the Recent row (last completed QSOs)"), mq);
+    m_showRecent->setToolTip (tr ("A tidy running list of your last completed QSOs under the slot strip, newest on the left. Also shown when Max QSOs is 1."));
+    mqForm->addRow (QString (), m_showRecent);
+    m_recentCount = new QSpinBox (mq);
+    m_recentCount->setRange (3, 6);
+    m_recentCount->setMaximumWidth (60);
+    mqForm->addRow (tr ("Recent QSOs to show:"), m_recentCount);
     col->addWidget (mq);
 
     // ---- Priorities ----
@@ -111,14 +120,29 @@ namespace omnijt
     m_dupeSkip->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
     m_dupeSkip->setFixedHeight (28);
     {
-      auto * item = new QListWidgetItem (tr ("Skip stations already worked today on this band and mode (UTC day, always on)"), m_dupeSkip);
+      auto * item = new QListWidgetItem (tr ("Skip stations worked within the dupe window on this band and mode (always on)"), m_dupeSkip);
       item->setFlags (Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
       item->setCheckState (Qt::Checked);
-      item->setToolTip (tr ("Always on: a station already worked today (UTC day) on this band and mode is never picked or bumped in, whether it is in your imported log or was worked earlier in this session. The same station worked on a previous UTC day is not a dupe."));
+      item->setToolTip (tr ("Always on: automation never picks a station worked within the dupe window on this band and mode."));
     }
     m_dupeSkip->setEnabled (false);   // greyed, cannot be unticked
-    m_dupeSkip->setToolTip (tr ("Always on: dupes are skipped before any priority rule is applied."));
+    m_dupeSkip->setToolTip (tr ("Always on: automation never picks or bumps in a station worked within the dupe window on this band and mode, whether it is in your imported log or was worked earlier in this session."));
     prLay->addWidget (m_dupeSkip);
+    {
+      // alpha4: automation dupe window. Manual double-clicks always use a fixed 24 hours.
+      auto * dwRow = new QHBoxLayout ();
+      auto * dwLabel = new QLabel (tr ("Automation: don't rework the same station on this band and mode for:"), pr);
+      m_dupeWindow = new QComboBox (pr);
+      for (int d : dupeWindowChoices ())
+        {
+          m_dupeWindow->addItem (QString::fromStdString (dupeWindowLabel (d)), d);
+        }
+      m_dupeWindow->setToolTip (tr ("Applies to Auto CQ and Auto Call picks only. Default 30 days. Never (anytime in log) means any past QSO on that band and mode counts. A manual double-click always uses 24 hours: within 24 hours it warns once and adds on a second double-click; older than 24 hours it is added straight away."));
+      dwRow->addWidget (dwLabel);
+      dwRow->addWidget (m_dupeWindow);
+      dwRow->addStretch (1);
+      prLay->addLayout (dwRow);
+    }
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
     m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
     prLay->addWidget (m_alwaysDxcc);
@@ -174,7 +198,10 @@ namespace omnijt
 
     connect (m_up, &QPushButton::clicked, this, [this] () { moveSelectedRule (-1); });
     connect (m_down, &QPushButton::clicked, this, [this] () { moveSelectedRule (1); });
-    connect (m_defaults, &QPushButton::clicked, this, [this] () { buildRuleList (PriorityConfig::defaults ()); });
+    connect (m_defaults, &QPushButton::clicked, this, [this] () {
+      buildRuleList (PriorityConfig::defaults ());
+      m_dupeWindow->setCurrentIndex (m_dupeWindow->findData (30));
+    });
     connect (m_rules, &QListWidget::currentRowChanged, this, [this] (int) { updateRuleButtons (); });
     connect (m_rules->model (), &QAbstractItemModel::rowsMoved, this, [this] () {
       // Keep the two "always on" rows at the bottom after a drag.
@@ -337,6 +364,12 @@ namespace omnijt
     m_simulate->setChecked (v.simulate);
     m_simUdp->setChecked (v.simSendUdpLog);
     m_alwaysDxcc->setChecked (v.priority.alwaysPrioritizeNeededDxcc);
+    {
+      int const di = m_dupeWindow->findData (sanitizeDupeWindowDays (v.dupeWindowDays));
+      m_dupeWindow->setCurrentIndex (di >= 0 ? di : m_dupeWindow->findData (30));
+    }
+    m_showRecent->setChecked (v.showRecent);
+    m_recentCount->setValue (qBound (3, v.recentCount, 6));
     buildRuleList (v.priority);
     m_favorites->setPlainText (callsToText (v.priority.favorites));
     m_blocklist->setPlainText (callsToText (v.priority.blocklist));
@@ -357,6 +390,9 @@ namespace omnijt
     v.simulate = m_simulate->isChecked ();
     v.simSendUdpLog = m_simUdp->isChecked ();
     v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
+    v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
+    v.showRecent = m_showRecent->isChecked ();
+    v.recentCount = m_recentCount->value ();
     v.priority.rules.clear ();
     for (int i = 0; i < m_rules->count (); ++i)
       {

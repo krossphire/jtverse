@@ -2,19 +2,29 @@
 //
 // MultiQsoSlotStrip: compact 2- or 3-slot card strip displayed beneath the
 // main window button bar when Max QSOs > 1. Matches the traditional WSJT-X look.
+// alpha4: alert area in the left header column, a "Next" spot, pinned/DUPE/
+// PAUSED card tags, right-click drop/pause, drag-and-drop from the decode
+// list, and the Recent row (also shown when Max QSOs = 1).
 
 #ifndef OMNIJT_MULTI_QSO_SLOT_STRIP_HPP_
 #define OMNIJT_MULTI_QSO_SLOT_STRIP_HPP_
 
 #include "MultiQsoSequencer.hpp"
+#include "Alpha4Common.hpp"
 
 #include <QFrame>
 #include <QVector>
+#include <QStringList>
 
 class QLabel;
 class QHBoxLayout;
+class QTimer;
+class QDragEnterEvent;
+class QDropEvent;
 
 namespace omnijt {
+
+enum class AlertLevel { Info, Attention, Warning };
 
 class MultiQsoSlotStrip final : public QFrame
 {
@@ -24,10 +34,38 @@ public:
   explicit MultiQsoSlotStrip (QWidget * parent = nullptr);
 
   void setSlotCount (int maxQsos);
+  int slotCount () const { return slotCount_; }
   void setUseMiles (bool miles);
   void setSimulated (bool simulated);
   void setLogQueuePending (int pending, int totalSimLogged);
   void updateSlots (std::vector<QsoSlot> const& qsoSlots, std::string const& cqMessage = {});
+
+  // alpha4 alerts. text is the message without the time, e.g. "Dupe JA1ABC: Logged 4 hours ago".
+  void postAlert (AlertLevel level, QString const& text, int64_t utcSec);
+  bool alertFlashing () const { return flashing_; }
+  QStringList alertHistory () const { return history_; }
+
+  // alpha4 Next spot.
+  void setNext (QString const& call, bool cycleWait, int txParity);
+
+  // alpha4 Recent row.
+  void setRecentSettings (bool show, int count);
+  void setRecent (RecentList const& recent);
+  void flashRecentChip (QString const& call);
+
+  // Test/screenshot helper: stop timers so a flash stays visible.
+  void freezeTimersForShot ();
+
+Q_SIGNALS:
+  void dropSlotRequested (int slot);
+  void pauseSlotRequested (int slot);
+  void decodeDroppedOnSlot (int slot, QString const& decodeLine);
+  void recentChipActivated (QString const& call);
+
+protected:
+  bool eventFilter (QObject * watched, QEvent * event) override;
+  void dragEnterEvent (QDragEnterEvent * event) override;
+  void dropEvent (QDropEvent * event) override;
 
 private:
   struct CardWidgets {
@@ -42,14 +80,47 @@ private:
   void buildCard (int index);
   void applyCardState (int index, QsoSlot const& slot, std::string const& cqMessage);
   void refreshHeader ();
+  void refreshAlerts ();
+  void refreshRecent ();
+  void refreshVisibility ();
+  void showCardMenu (int slot, QPoint const& globalPos);
+  int slotForWidget (QObject * w) const;
 
+  QFrame * headerBox_ = nullptr;
   QLabel * headerLabel_ = nullptr;
+  QLabel * statusLabel_ = nullptr;
+  QVector<QLabel *> alertLabels_;
+  QWidget * topRow_ = nullptr;
+  QFrame * nextFrame_ = nullptr;
+  QLabel * nextLabel_ = nullptr;
   QVector<CardWidgets> cards_;
   int slotCount_ = 1;
   bool useMiles_ = false;
   bool simulated_ = true;
   int queuePending_ = 0;
   int totalSimLogged_ = 0;
+
+  struct AlertLine { int64_t utc = 0; QString text; AlertLevel level = AlertLevel::Info; };
+  std::vector<AlertLine> alerts_;     // newest first
+  QStringList history_;               // newest first, whole session
+  bool flashing_ = false;
+  QTimer * flashTimer_ = nullptr;
+  QTimer * fadeTimer_ = nullptr;
+
+  QString nextCall_;
+  bool nextCycle_ = false;
+  int nextParity_ = 0;
+
+  QWidget * recentRow_ = nullptr;
+  QLabel * recentTitle_ = nullptr;
+  QVector<QLabel *> chips_;
+  QLabel * sessionLabel_ = nullptr;
+  bool recentShow_ = true;
+  int recentCount_ = 6;
+  RecentList recent_;
+  int flashChip_ = -1;
+  QTimer * chipTimer_ = nullptr;
+  bool frozen_ = false;
 };
 
 } // namespace omnijt

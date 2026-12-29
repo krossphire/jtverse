@@ -32,6 +32,10 @@ namespace omnijt
     bool simSendUdpLog {false};
     PriorityConfig priority {PriorityConfig::defaults ()};
     DiagConfig diag;
+    // alpha4
+    int dupeWindowDays {30};   // automation only; MultiQSO/DupeWindowDays
+    bool showRecent {true};
+    int recentCount {6};
   };
 
   class JtverseSettingsTab final
@@ -64,6 +68,9 @@ namespace omnijt
     QCheckBox * m_simUdp {nullptr};
 
     QListWidget * m_dupeSkip {nullptr};
+    QComboBox * m_dupeWindow {nullptr};
+    QCheckBox * m_showRecent {nullptr};
+    QSpinBox * m_recentCount {nullptr};
     QCheckBox * m_alwaysDxcc {nullptr};
     QListWidget * m_rules {nullptr};
     QPushButton * m_up {nullptr};

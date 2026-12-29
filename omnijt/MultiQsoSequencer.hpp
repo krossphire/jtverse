@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+
+#include "Alpha4Common.hpp"
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -123,6 +125,9 @@ struct DecodedInput {
   // Worked earlier on the same UTC day, same band and mode, per the imported
   // log. A QSO on a previous UTC day is not a dupe.
   bool dupeOnBandMode = false;
+  // alpha4: latest time this station was worked on this band and mode per the
+  // imported log (-1 = never). The sequencer applies the dupe window itself.
+  int64_t logLastWorkedUtcSec = -1;
 
   // alpha3 enrichment (filled by the Qt layer from LogBook / cty.dat /
   // LotW users / USState.db). "needed" flags are false when unknown.
@@ -160,6 +165,11 @@ struct QsoSlot {
   int64_t timeOnUtcSec = 0;
   int64_t timeOffUtcSec = 0;
 
+  // alpha4 manual click-to-add
+  bool pinned = false;      // placed by the operator; never auto-bumped
+  bool paused = false;      // right-click Pause: holds the slot, no retry counting
+  bool manualDupe = false;  // operator confirmed a dupe with a second double-click
+
   bool isEmpty () const { return step == QsoStep::Empty; }
 };
 
@@ -175,13 +185,35 @@ struct CompletedQso {
   int freqHz = 0;
   int64_t timeOnUtcSec = 0;
   int64_t timeOffUtcSec = 0;
+  // alpha4 Recent row badges
+  bool newDxcc = false;
+  bool newBand = false;
+  bool newCall = false;
 
   std::string dedupeKey () const;
+};
+
+enum class ManualAddStatus {
+  Added,        // placed in an empty slot
+  Replaced,     // replaced a least-advanced automatic pre-report slot
+  QueuedNext,   // all slots busy: waiting in the Next spot
+  CycleWait,    // other TX cycle while slots are active: waiting in Next
+  AlreadyActive,// already in a slot or in Next
+  Invalid,
+};
+
+struct ManualAddResult {
+  ManualAddStatus status = ManualAddStatus::Invalid;
+  int slot = -1;
+  std::string replacedCall;
 };
 
 struct PeriodResult {
   std::vector<QsoSlot> qsoSlots;
   std::vector<CompletedQso> completed;
+  // alpha4: QSOs whose Logged card was shown for one period and that now move
+  // into the Recent row (slot freed).
+  std::vector<CompletedQso> released;
   std::vector<std::string> droppedCalls;
   std::vector<std::string> bumpedCalls;
   std::string cqMessage;
@@ -201,7 +233,9 @@ bool isDirectedCqAllowed (std::string const& directedTarget,
 // Event reported by the sequencer through an optional callback so the
 // sequencer itself stays free of Qt and of the diagnostics layer.
 struct SequencerEventInfo {
-  std::string type;     // "pick", "retry", "bump", "complete", "abandon"
+  std::string type;     // "pick", "retry", "bump", "complete", "abandon",
+                        // alpha4: "manual", "replace", "next", "cycle", "drop", "pause", "resume", "promoted"
+  std::string other;    // alpha4: the other call involved (bumped/replaced), if any
   int slot = -1;
   std::string call;
   double score = 0.0;
@@ -240,6 +274,30 @@ public:
   std::vector<int64_t> rankKeys (DecodedInput const& c, size_t order = 0) const;
   PriorityConfig const& priorityConfig () const { return priority_; }
 
+  // alpha4: dupe window in days (1, 2, 3, 7, 30, 60, 90, 365; 0 = anytime in log).
+  void setDupeWindowDays (int days) { dupeWindowDays_ = sanitizeDupeWindowDays (days); }
+  int dupeWindowDays () const { return dupeWindowDays_; }
+  // Latest time this station was worked on band/mode in this session, or -1.
+  int64_t sessionLastWorked (std::string const& call, std::string const& band, std::string const& mode) const;
+  // Session-side dupe test using the configured window.
+  bool isSessionDupe (std::string const& call, std::string const& band, std::string const& mode, int64_t nowUtcSec) const;
+
+  // alpha4 manual click-to-add (Max QSOs > 1). rxPeriodParity is the parity of
+  // the period the decode was heard in. preferredSlot >= 0 targets that card
+  // (drag onto a card). dupeConfirmed is true after the second double-click.
+  ManualAddResult manualAdd (DecodedInput const& d, int rxPeriodParity, int64_t nowUtcSec,
+                             std::string const& band, std::string const& mode,
+                             int preferredSlot = -1, bool dupeConfirmed = false);
+  bool dropSlot (int index);
+  bool togglePauseSlot (int index);
+  bool hasNext () const { return hasNext_; }
+  std::string nextCall () const { return hasNext_ ? nextStorage_.call : std::string (); }
+  bool nextWaitingForCycle () const { return hasNext_ && nextStorage_.cycleWait; }
+  int nextTxParity () const { return hasNext_ ? nextStorage_.txParity : 0; }
+  void clearNext () { hasNext_ = false; }
+  // TX parity the strip is locked to, or -1 if no slot is active.
+  int lockedTxParity () const;
+
   void reset ();
   void clearSessionWorked () { sessionWorked_.clear (); }
 
@@ -270,7 +328,19 @@ private:
   PriorityConfig priority_ = PriorityConfig::defaults ();
 
   std::vector<QsoSlot> slots_;
-  std::unordered_set<std::string> sessionWorked_; // key: CALL|BAND|MODE|YYYYMMDD (UTC)
+  WorkedIndex sessionWorked_; // alpha4: base CALL|BAND|MODE -> last worked UTC (rolling window)
+  int dupeWindowDays_ = 30;
+  struct NextPick {
+    DecodedInput input;
+    std::string call;
+    int txParity = 0;
+    bool dupeConfirmed = false;
+    bool cycleWait = false;
+    std::string band;
+    std::string mode;
+  };
+  NextPick nextStorage_; bool hasNext_ = false;
+  std::vector<CompletedQso> heldLogged_;  // completed, still shown as Logged for one period
   std::map<std::string, int> lastSnr_;            // call -> SNR in an earlier period
   SequencerEventCallback eventCb_;
 
@@ -278,6 +348,8 @@ private:
 
   static std::string upperTrim (std::string const& s);
   static std::string stripBrackets (std::string const& s);
+  void placeManual (QsoSlot& slot, NextPick const& p, int64_t nowUtcSec);
+  void promoteNext (int64_t nowUtcSec, PeriodResult* result);
   static std::string makeWorkedKey (std::string const& call,
                                     std::string const& band,
                                     std::string const& mode,

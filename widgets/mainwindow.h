@@ -1194,6 +1194,28 @@ private:
   QDateTime m_mqLogIndexStamp;
   bool m_mqLogIndexValid {false};
   bool m_mqStateDbAvailable {false};
+
+  // JTverse alpha4: Recent row, alerts, click-to-add, dupe window
+  void setupAlpha4 ();
+  void applyAlpha4DisplaySettings ();
+  void refreshAlpha4Next ();
+  void jtverseAlert (int level, QString const& text);
+  bool jtverseManualPickLine (QString const& line, int preferredSlot);
+  void jtverseMarkDecodeLine (QString const& baseCall, QString const& tag);
+  void jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedInput const& in);
+  void jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
+                            QString const& mode, QString const& rptSent, QString const& rptRcvd);
+  bool jtverseDragFilter (QObject * object, QEvent * event);
+  int64_t jtverseLastWorked (QString const& call);
+  QString jtverseBandNow () const;
+  omnijt::RecentList m_recent;
+  omnijt::DupeArm m_dupeArm;
+  omnijt::WorkedIndex m_mqWorkedIndex;   // base CALL|BAND|MODE -> latest worked UTC, imported log
+  bool m_showRecent {true};
+  int m_recentCount {6};
+  QPoint m_a4DragStart;
+  QString m_a4DragLine;
+  qint64 m_a4ArmPressMs {0};
 };
 
 extern int killbyname(const char* progName);

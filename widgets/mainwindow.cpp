@@ -104,6 +104,7 @@
 #include "Audio/BWFFile.hpp"
 #include "MultiSettings.hpp"
 #include "omnijt/SettingsImport.hpp"
+#include "omnijt/Alpha4Common.hpp"
 #include <QStandardPaths>
 #include <QDesktopServices>
 #include <QUrl>
@@ -1806,6 +1807,9 @@ void MainWindow::writeSettings()
 
   m_settings->setValue( "tx1State",  ui->tx1->isEnabled());
   m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
+  m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
+  m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
+  m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
   m_settings->setValue ("MultiQSO/SimSendUdpLog", m_simSendUdpLog);
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
@@ -2069,6 +2073,10 @@ void MainWindow::readSettings()
   ui->tx1->setEnabled(m_settings->value("tx1State", true).toBool());
   {
     int maxQ = qBound (1, m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
+    m_multiQsoSequencer.setDupeWindowDays (m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
+    m_showRecent = m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
+    m_recentCount = qBound (3, m_settings->value ("MultiQSO/RecentCount", 6).toInt (), 6);
+    applyAlpha4DisplaySettings ();
     m_simSendUdpLog = m_settings->value ("MultiQSO/SimSendUdpLog", false).toBool ();
     auto pcfg = omnijt::PriorityConfig::deserialize (m_settings->value ("MultiQSO/PriorityRules").toString ().toStdString ());
     pcfg.alwaysPrioritizeNeededDxcc = m_settings->value ("MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
@@ -3557,6 +3565,7 @@ void MainWindow::statusChanged()
 
 bool MainWindow::eventFilter (QObject * object, QEvent * event)
 {
+  if (jtverseDragFilter (object, event)) return true;
   // JTverse: refresh the JTverse settings tab from the live values each time Settings opens.
   if (m_jtverseTab && event->type () == QEvent::Show && object == m_config.dialog_widget ())
     {
@@ -7851,6 +7860,17 @@ void MainWindow::doubleClickOnCall2(Qt::KeyboardModifiers modifiers)
 
 void MainWindow::doubleClickOnCall(Qt::KeyboardModifiers modifiers)
 {
+  // JTverse alpha4: with Max QSOs 2 or 3, a double-click adds the station to a slot.
+  if (m_multiQsoSequencer.maxQsos () > 1 && (m_mode == "FT8" || m_mode == "FT4"))
+    {
+      QTextCursor c4 = m_decodedText2 ? ui->decodedTextBrowser->textCursor () : ui->decodedTextBrowser2->textCursor ();
+      m_a4ArmPressMs = 0;   // this press became a double-click
+      if (jtverseManualPickLine (c4.block ().text (), -1)) return;
+    }
+  else
+    {
+      m_dupeArm.reset ();
+    }
   QTextCursor cursor;
   if(m_mode=="FST4W") {
     MessageBox::information_message (this,
@@ -9425,6 +9445,7 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
                             , QString const& exchange_sent, QString const& exchange_rcvd
                             , QString const& propmode, QByteArray const& ADIF)
 {
+  jtverseNoteStockQso (QSO_date_on, call, grid, mode, rpt_sent, rpt_received);
   QString date = QSO_date_on.toString("yyyyMMdd");
   if (!m_logBook.add (call, grid, m_config.bands()->find(dial_freq), mode, ADIF))
     {
@@ -15191,6 +15212,14 @@ void MainWindow::on_txrb6_doubleClicked ()
 }
 
 void MainWindow::leftClickHandler(Qt::KeyboardModifiers modifiers) {
+  // alpha4: a single click (not the press that begins a double-click) resets the manual dupe arm.
+  {
+    qint64 const pressedAt = QDateTime::currentMSecsSinceEpoch ();
+    m_a4ArmPressMs = pressedAt;
+    QTimer::singleShot (QApplication::doubleClickInterval () + 100, this, [this, pressedAt] () {
+      if (m_a4ArmPressMs == pressedAt) m_dupeArm.reset ();
+    });
+  }
   if(modifiers==(Qt::ControlModifier)) {
     dxLookup(NULL, NULL);
   } else {
@@ -16496,6 +16525,7 @@ void MainWindow::setupMultiQsoUi ()
   m_multiQsoLogTimer.setInterval (250);
   connect (&m_multiQsoLogTimer, &QTimer::timeout, this, &MainWindow::drainMultiQsoLogQueue);
   m_multiQsoLogTimer.start ();
+  setupAlpha4 ();
 }
 
 namespace {
@@ -16531,7 +16561,17 @@ QString mqAdifField (QString const& rec, QString const& name)
 
 void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
 {
-  if (m_multiQsoSequencer.maxQsos () <= 1) return;
+  if (m_multiQsoSequencer.maxQsos () <= 1)
+    {
+      // alpha4: still show the quiet WORKED tag when Max QSOs is 1.
+      omnijt::DecodedInput tagIn;
+      QString const mt = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
+      if (!mt.isEmpty () && (m_mode == "FT8" || m_mode == "FT4") && omnijt::parseFt8Message (mt.toStdString (), tagIn))
+        {
+          jtverseTagWorkedDecode (dt, tagIn);
+        }
+      return;
+    }
   bool const simActive = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
   bool const autoActive = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
   if (!simActive && !autoActive) return;
@@ -16577,8 +16617,11 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
     QString const today = QDateTime::currentDateTimeUtc ().toString (QStringLiteral ("yyyyMMdd"));
     QString const key = mqPlainCall (fromCall) + QLatin1Char ('|') + bandNow.trimmed ().toUpper ()
         + QLatin1Char ('|') + m_mode.trimmed ().toUpper () + QLatin1Char ('|') + today;
-    in.dupeOnBandMode = m_mqWorkedToday.contains (key);
+    in.dupeOnBandMode = false;   // alpha4: the dupe window is applied to logLastWorkedUtcSec by the sequencer
+    (void) key;
+    in.logLastWorkedUtcSec = m_mqWorkedIndex.lastWorked (fromCall.toStdString (), bandNow.toStdString (), m_mode.toStdString ());
   }
+  jtverseTagWorkedDecode (dt, in);
 
   // alpha3 priority enrichment
   bool const knownEntity = !looked_up.entity_name.isEmpty ();
@@ -16766,7 +16809,19 @@ void MainWindow::runMultiQsoPeriod ()
       m_multiQsoStrip->setUseMiles (m_config.miles ());
       m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalSimLogged);
       m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);
+      refreshAlpha4Next ();
     }
+  for (auto const& q : res.released)
+    {
+      omnijt::RecentEntry e;
+      e.call = q.call; e.grid = q.grid; e.country = q.country; e.band = q.band; e.mode = q.mode;
+      e.rptSent = q.rptSent; e.rptRcvd = q.rptRcvd; e.distanceKm = q.distanceKm;
+      e.timeUtcSec = q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec;
+      e.newDxcc = q.newDxcc; e.newBand = q.newBand && !q.newDxcc; e.newCall = q.newCall && !q.newDxcc && !q.newBand;
+      e.simulated = true;
+      m_recent.add (e);
+    }
+  if (!res.released.empty () && m_multiQsoStrip) m_multiQsoStrip->setRecent (m_recent);
 }
 
 void MainWindow::setupDiagnosticsUi ()
@@ -16912,6 +16967,7 @@ void MainWindow::refreshMultiQsoLogIndex ()
   m_mqWorkedPrefixes.clear ();
   m_mqWorkedStates.clear ();
   m_mqWorkedToday.clear ();
+  m_mqWorkedIndex.clear ();
   QFile f (m_logBook.path ());
   if (f.open (QIODevice::ReadOnly | QIODevice::Text))
     {
@@ -16929,6 +16985,17 @@ void MainWindow::refreshMultiQsoLogIndex ()
               if (state.isEmpty ()) state = jtverseStateForCall (mqBaseCall (call));
               if (!state.isEmpty ()) m_mqWorkedStates.insert (state);
             }
+          {
+            // alpha4: latest worked time per base call, band and mode (qso_date + time_off/time_on).
+            QString t = mqAdifField (rec, QStringLiteral ("time_off"));
+            if (t.isEmpty ()) t = mqAdifField (rec, QStringLiteral ("time_on"));
+            int64_t const when = omnijt::adifUtc (mqAdifField (rec, QStringLiteral ("qso_date")).toStdString (), t.toStdString ());
+            if (when >= 0)
+              {
+                m_mqWorkedIndex.note (call.toStdString (), mqAdifField (rec, QStringLiteral ("band")).toStdString (),
+                                      mqAdifField (rec, QStringLiteral ("mode")).toStdString (), when);
+              }
+          }
           QString const day = mqAdifField (rec, QStringLiteral ("qso_date"));
           QString const band = mqAdifField (rec, QStringLiteral ("band")).toUpper ();
           QString const mode = mqAdifField (rec, QStringLiteral ("mode")).toUpper ();
@@ -16981,6 +17048,18 @@ void MainWindow::setupJtverseSettingsTab ()
     e.message = ev.message;
     e.retries = ev.retries;
     omnijt::Diag::event (e);
+
+    // alpha4: alert area
+    QString const call = QString::fromStdString (ev.call);
+    QString const other = QString::fromStdString (ev.other);
+    if (ev.type == "bump") jtverseAlert (1, QStringLiteral ("%1 bumped %2").arg (call, other));
+    else if (ev.type == "complete") jtverseAlert (0, QStringLiteral ("Logged: %1").arg (call));
+    else if (ev.type == "abandon") jtverseAlert (1, QStringLiteral ("Dropped: %1, %2").arg (call, QString::fromStdString (ev.reason)));
+    else if (ev.type == "pick") jtverseAlert (0, QStringLiteral ("Picked: %1").arg (call));
+    else if (ev.type == "promoted") jtverseAlert (0, QStringLiteral ("Next: %1 moved into slot %2").arg (call).arg (ev.slot + 1));
+    else if (ev.type == "drop") jtverseAlert (0, QStringLiteral ("Dropped: %1 by operator").arg (call));
+    else if (ev.type == "pause") jtverseAlert (0, QStringLiteral ("Paused: %1").arg (call));
+    else if (ev.type == "resume") jtverseAlert (0, QStringLiteral ("Resumed: %1").arg (call));
   });
 
   loadJtverseSettingsTab ();
@@ -16995,6 +17074,9 @@ void MainWindow::loadJtverseSettingsTab ()
   v.simSendUdpLog = m_simSendUdpLog;
   v.priority = m_multiQsoSequencer.priorityConfig ();
   v.diag = m_diagConfig;
+  v.dupeWindowDays = m_multiQsoSequencer.dupeWindowDays ();
+  v.showRecent = m_showRecent;
+  v.recentCount = m_recentCount;
 
   // Probe state data availability before building the rule list.
   jtverseStateForCall (QStringLiteral ("K5PO"));
@@ -17030,6 +17112,10 @@ void MainWindow::applyJtverseSettingsTab ()
 
   m_simSendUdpLog = v.simSendUdpLog;
   m_multiQsoSequencer.setPriorityConfig (v.priority);
+  m_multiQsoSequencer.setDupeWindowDays (v.dupeWindowDays);
+  m_showRecent = v.showRecent;
+  m_recentCount = qBound (3, v.recentCount, 6);
+  applyAlpha4DisplaySettings ();
 
   if (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked () != v.simulate)
     {
@@ -17065,6 +17151,9 @@ void MainWindow::applyJtverseSettingsTab ()
       m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
       m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
       m_settings->setValue (QStringLiteral ("MultiQSO/Simulate"), v.simulate);
+      m_settings->setValue (QStringLiteral ("MultiQSO/DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
+      m_settings->setValue (QStringLiteral ("MultiQSO/ShowRecent"), m_showRecent);
+      m_settings->setValue (QStringLiteral ("MultiQSO/RecentCount"), m_recentCount);
       m_settings->setValue (QStringLiteral ("Diagnostics/Enabled"), m_diagConfig.enabled);
       m_settings->setValue (QStringLiteral ("Diagnostics/SaveTxWav"), m_diagConfig.saveTxWav);
       m_settings->setValue (QStringLiteral ("Diagnostics/SaveRxWav"), m_diagConfig.saveRxWav);
