@@ -68,6 +68,7 @@ private:
   double m_nsps;
   double m_frequency;
   double m_frequency0;
+  quint64 m_ditherState {0x5A17C0FFEE1234ULL};
   double m_snr;
   double m_fac;
   double m_toneSpacing;

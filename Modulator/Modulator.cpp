@@ -9,6 +9,7 @@
 #include "widgets/mainwindow.h" // TODO: G4WJS - break this dependency
 #include "Audio/soundout.h"
 #include "commons.h"
+#include "omnijt/MultiStreamTx.hpp"
 
 #include "moc_Modulator.cpp"
 
@@ -322,7 +323,13 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
 //Here's where we transmit from a precomputed wave[] array:
           if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
             m_amp=32767.0;
-            sample=qRound(m_amp*foxcom_.wave[m_ic]);
+            if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
+              uint64_t ds = static_cast<uint64_t> (m_ditherState);
+              sample = omnijt::MultiStreamTx::quantizeSampleTpdf (foxcom_.wave[m_ic], ds);
+              m_ditherState = static_cast<quint64> (ds);
+            } else {
+              sample=qRound(m_amp*foxcom_.wave[m_ic]);
+            }
           }
 /*
           if((m_ic<1000 or (4*m_symbolsLength*m_nsps - m_ic) < 1000) and (m_ic%10)==0) {

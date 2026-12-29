@@ -45,6 +45,9 @@
 #include "logbook/logbook.h"
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/LogQueue.hpp"
+#include "omnijt/MultiStreamTx.hpp"
+#include "omnijt/Diag.hpp"
+#include <QElapsedTimer>
 #include "omnijt/MultiQsoSlotStrip.hpp"
 
 class QComboBox;
@@ -1168,6 +1171,13 @@ private:
   int m_lastMultiQsoRxParity {0};
   bool m_simSendUdpLog {false};
   int m_totalSimLogged {0};
+
+  // JTverse Multi-Stream TX & Diagnostics (alpha3)
+  void setupDiagnosticsUi ();
+  double m_multiStreamTargetPeakDbfs {-1.0};
+  bool m_multiStreamTxUnlock {false}; // Default OFF; ignored when OMNIJT_RX_ONLY=1
+  omnijt::DiagConfig m_diagConfig;
+  QElapsedTimer m_diagDecodeTimer;
 };
 
 extern int killbyname(const char* progName);

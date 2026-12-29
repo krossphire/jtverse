@@ -99,6 +99,9 @@
 #include "Audio/BWFFile.hpp"
 #include "MultiSettings.hpp"
 #include "omnijt/SettingsImport.hpp"
+#include <QStandardPaths>
+#include <QDesktopServices>
+#include <QUrl>
 #include "validators/MaidenheadLocatorValidator.hpp"
 #include "validators/CallsignValidator.hpp"
 #include "EqualizationToolsDialog.hpp"
@@ -618,6 +621,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   ui->tuneButton->setToolTip (tr ("TX and PTT are hard-disabled in this RX-only test build."));
 #endif
   setupMultiQsoUi ();
+  setupDiagnosticsUi ();
 
   // Closedown.
   connect (ui->actionExit, &QAction::triggered, this, &QMainWindow::close);
@@ -1800,6 +1804,17 @@ void MainWindow::writeSettings()
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
   if (m_simMultiQsoCheck) m_settings->setValue ("MultiQSO/Simulate", m_simMultiQsoCheck->isChecked ());
+  m_settings->setValue ("MultiQSO/TargetPeakDbfs", m_multiStreamTargetPeakDbfs);
+  m_settings->setValue ("MultiQSO/TxUnlock", m_multiStreamTxUnlock);
+  m_settings->setValue ("Diagnostics/Enabled", m_diagConfig.enabled);
+  m_settings->setValue ("Diagnostics/SaveTxWav", m_diagConfig.saveTxWav);
+  m_settings->setValue ("Diagnostics/SaveRxWav", m_diagConfig.saveRxWav);
+  m_settings->setValue ("Diagnostics/EventLog", m_diagConfig.eventLog);
+  m_settings->setValue ("Diagnostics/RateStats", m_diagConfig.rateStats);
+  m_settings->setValue ("Diagnostics/HealthLog", m_diagConfig.healthLog);
+  m_settings->setValue ("Diagnostics/MaxAgeDays", m_diagConfig.maxAgeDays);
+  m_settings->setValue ("Diagnostics/MaxSizeMB", m_diagConfig.maxSizeMb);
+  omnijt::Diag::instance ().writeSessionStats ();
   m_settings->endGroup();
 }
 
@@ -2054,6 +2069,21 @@ void MainWindow::readSettings()
     m_multiQsoSequencer.setMaxQsos (maxQ);
     if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (maxQ);
     if (m_simMultiQsoCheck) m_simMultiQsoCheck->setChecked (m_settings->value ("MultiQSO/Simulate", false).toBool ());
+    m_multiStreamTargetPeakDbfs = qBound (-12.0, m_settings->value ("MultiQSO/TargetPeakDbfs", -1.0).toDouble (), -0.1);
+    m_multiStreamTxUnlock = m_settings->value ("MultiQSO/TxUnlock", false).toBool ();
+    m_diagConfig.enabled = m_settings->value ("Diagnostics/Enabled", true).toBool ();
+    m_diagConfig.saveTxWav = m_settings->value ("Diagnostics/SaveTxWav", true).toBool ();
+    m_diagConfig.saveRxWav = m_settings->value ("Diagnostics/SaveRxWav", false).toBool ();
+    m_diagConfig.eventLog = m_settings->value ("Diagnostics/EventLog", true).toBool ();
+    m_diagConfig.rateStats = m_settings->value ("Diagnostics/RateStats", true).toBool ();
+    m_diagConfig.healthLog = m_settings->value ("Diagnostics/HealthLog", true).toBool ();
+    m_diagConfig.maxAgeDays = qMax (1, m_settings->value ("Diagnostics/MaxAgeDays", 14).toInt ());
+    m_diagConfig.maxSizeMb = qMax (10, m_settings->value ("Diagnostics/MaxSizeMB", 2048).toInt ());
+    QString const diagDir = QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation) + QStringLiteral ("/diag");
+    omnijt::Diag::instance ().setBaseDir (diagDir.toStdString ());
+    omnijt::Diag::instance ().setConfig (m_diagConfig);
+    omnijt::Diag::instance ().prune ();
+    if (m_diagConfig.saveRxWav && ui->actionSave_all) ui->actionSave_all->setChecked (true);
   }
   m_unfilteredViewGeometry = m_settings->value("rawViewGeometry").toByteArray();
   m_pskReporterViewGeometry = m_settings->value("pskViewGeometry").toByteArray();
@@ -4737,7 +4767,8 @@ void MainWindow::msgAvgDecode2()
 
 void MainWindow::decode()                                       //decode()
 {
-  if(m_decoderBusy) return;                          //Don't start decoder if it's already busy.
+  if(m_decoderBusy) return;
+  m_diagDecodeTimer.start ();                          //Don't start decoder if it's already busy.
   m_fetched=0;
   // NOTE: earlyDecodes is intentionally NOT cleared here. decode() is called
   // twice per cycle in MTD (at m_earlyDecode and again at m_hsymStop); clearing
@@ -16560,13 +16591,76 @@ void MainWindow::runMultiQsoPeriod ()
   int64_t const nowSec = QDateTime::currentSecsSinceEpoch ();
   QString const band = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
 
+  QElapsedTimer seqTimer;
+  seqTimer.start ();
   auto res = m_multiQsoSequencer.processPeriod (
     feed, m_lastMultiQsoRxParity, nowSec, band.toStdString (), m_mode.toStdString ());
+  double const seqMs = static_cast<double> (seqTimer.nsecsElapsed ()) * 1e-6;
+  double const decodeMs = m_diagDecodeTimer.isValid () ? static_cast<double> (m_diagDecodeTimer.elapsed ()) : 0.0;
+
+  int const maxQsos = m_multiQsoSequencer.maxQsos ();
+  double const periodSec = (m_mode == "FT4") ? 7.5 : 15.0;
+  omnijt::Diag::instance ().addActivePeriodTime (maxQsos, periodSec);
 
   for (auto const& q : res.completed)
     {
       m_multiQsoLogQueue.enqueue (q);
+      omnijt::Diag::instance ().recordQsoOutcome (maxQsos, true, 4);
     }
+
+  // Build multi-stream TX waveform (saved as WAV in diagnostics; played only if TX unlocked and !OMNIJT_RX_ONLY)
+  std::vector<std::string> txMsgs;
+  for (auto const& s : res.qsoSlots)
+    {
+      if (!s.nextTxMessage.empty ())
+        {
+          txMsgs.push_back (s.nextTxMessage);
+        }
+    }
+  if (txMsgs.empty () && !res.cqMessage.empty ())
+    {
+      txMsgs.push_back (res.cqMessage);
+    }
+
+  bool guardTrip = false;
+  int clipped = 0;
+  if (!txMsgs.empty ())
+    {
+      omnijt::TxMode const txMode = (m_mode == "FT4") ? omnijt::TxMode::FT4 : omnijt::TxMode::FT8;
+      double const baseFreq = static_cast<double> (ui->TxFreqSpinBox->value () - m_XIT);
+      auto const offsets = omnijt::MultiStreamTx::defaultClusterOffsets (
+        baseFreq, static_cast<int> (txMsgs.size ()), txMode);
+      std::vector<omnijt::StreamSpec> specs;
+      specs.reserve (txMsgs.size ());
+      for (std::size_t i = 0; i < txMsgs.size (); ++i)
+        {
+          specs.push_back ({ txMsgs[i], offsets[i] });
+        }
+      omnijt::MultiStreamTxConfig txcfg;
+      txcfg.mode = txMode;
+      txcfg.maxQsos = maxQsos;
+      txcfg.targetPeakDbfs = m_multiStreamTargetPeakDbfs;
+      txcfg.txUnlockSetting = m_multiStreamTxUnlock;
+      auto txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
+      guardTrip = txRes.guardTripped;
+      clipped = txRes.clippedSamples;
+      bool const txAllowed = omnijt::MultiStreamTx::isTxAllowed (m_multiStreamTxUnlock);
+      omnijt::Diag::instance ().recordTxWav (txRes, m_mode.toStdString (), band.toStdString (), !txAllowed);
+      if (txAllowed && txRes.ok)
+        {
+          omnijt::MultiStreamTx::copyToFoxcomWave (
+            txRes, foxcom_.wave, sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
+        }
+    }
+
+  omnijt::HealthSample hs;
+  hs.decodeMs = decodeMs;
+  hs.sequenceMs = seqMs;
+  hs.audioGuardTrip = guardTrip;
+  hs.clippedSamples = clipped;
+  hs.maxQsos = maxQsos;
+  hs.activeSlots = static_cast<int> (txMsgs.size ());
+  omnijt::Diag::instance ().recordHealth (hs);
 
   if (m_multiQsoStrip)
     {
@@ -16574,6 +16668,60 @@ void MainWindow::runMultiQsoPeriod ()
       m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalSimLogged);
       m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);
     }
+}
+
+void MainWindow::setupDiagnosticsUi ()
+{
+  if (!ui->menuFile) return;
+  auto * diagMenu = new QMenu (tr ("Diagnostics"), this);
+  ui->menuFile->insertMenu (ui->actionExit, diagMenu);
+
+  auto * actEnable = diagMenu->addAction (tr ("Enable local diagnostics"));
+  actEnable->setCheckable (true);
+  actEnable->setChecked (m_diagConfig.enabled);
+  connect (actEnable, &QAction::toggled, this, [this] (bool on) {
+    m_diagConfig.enabled = on;
+    omnijt::Diag::instance ().setConfig (m_diagConfig);
+  });
+
+  auto * actTxWav = diagMenu->addAction (tr ("Save TX WAV buffers"));
+  actTxWav->setCheckable (true);
+  actTxWav->setChecked (m_diagConfig.saveTxWav);
+  connect (actTxWav, &QAction::toggled, this, [this] (bool on) {
+    m_diagConfig.saveTxWav = on;
+    omnijt::Diag::instance ().setConfig (m_diagConfig);
+  });
+
+  auto * actRxWav = diagMenu->addAction (tr ("Save RX period WAVs (Save > All)"));
+  actRxWav->setCheckable (true);
+  actRxWav->setChecked (m_diagConfig.saveRxWav);
+  connect (actRxWav, &QAction::toggled, this, [this] (bool on) {
+    m_diagConfig.saveRxWav = on;
+    omnijt::Diag::instance ().setConfig (m_diagConfig);
+    if (on && ui->actionSave_all) ui->actionSave_all->trigger ();
+    else if (!on && ui->actionNone) ui->actionNone->trigger ();
+  });
+
+  connect (diagMenu, &QMenu::aboutToShow, this, [this, actEnable, actTxWav, actRxWav] () {
+    QSignalBlocker b1 (actEnable);
+    QSignalBlocker b2 (actTxWav);
+    QSignalBlocker b3 (actRxWav);
+    actEnable->setChecked (m_diagConfig.enabled);
+    actTxWav->setChecked (m_diagConfig.saveTxWav);
+    actRxWav->setChecked (m_diagConfig.saveRxWav);
+  });
+
+  diagMenu->addSeparator ();
+  auto * actOpen = diagMenu->addAction (tr ("Open diagnostics folder..."));
+  connect (actOpen, &QAction::triggered, this, [] () {
+    QString const dir = QString::fromStdString (omnijt::Diag::instance ().baseDir ());
+    if (!dir.isEmpty ()) QDesktopServices::openUrl (QUrl::fromLocalFile (dir));
+  });
+
+  auto * actPrune = diagMenu->addAction (tr ("Prune old diagnostics now"));
+  connect (actPrune, &QAction::triggered, this, [] () {
+    omnijt::Diag::instance ().prune ();
+  });
 }
 
 void MainWindow::drainMultiQsoLogQueue ()

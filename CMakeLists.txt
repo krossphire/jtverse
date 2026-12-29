@@ -238,6 +238,8 @@ set (wsjt_qt_CXXSRCS
   omnijt/MultiQsoSequencer.cpp
   omnijt/LogQueue.cpp
   omnijt/MultiQsoSlotStrip.cpp
+  omnijt/MultiStreamTx.cpp
+  omnijt/Diag.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
