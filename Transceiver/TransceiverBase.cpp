@@ -1,4 +1,5 @@
 #include "TransceiverBase.hpp"
+#include "wsjtx_config.h"
 
 #include <exception>
 
@@ -122,11 +123,19 @@ void TransceiverBase::set (TransceiverState const& s,
             requested_.tx_audio (s.tx_audio ());
           }
 
+#if OMNIJT_RX_ONLY
+          if (requested_.tune ()) {
+            do_tune (false);
+            audio_cmd = true;
+            requested_.tune (false);
+          }
+#else
           if (requested_.tune() != s.tune()) {
             do_tune (s.tune());
             audio_cmd = true;
             requested_.tune (s.tune ());
           }
+#endif
           if (!audio_cmd) {
             bool ptt_on {false};
             bool ptt_off {false};
@@ -175,6 +184,7 @@ void TransceiverBase::set (TransceiverState const& s,
                     requested_.split (actual_.split ());
                   }
               }
+#if !OMNIJT_RX_ONLY
             if (ptt_on)
               {
                 do_ptt (true);
@@ -183,6 +193,7 @@ void TransceiverBase::set (TransceiverState const& s,
                                        // commands while switching from
                                        // Rx to Tx
               }
+#endif
 
             // record what actually changed
             if (ptt_on || ptt_off) requested_.ptt (actual_.ptt ());

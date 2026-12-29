@@ -66,7 +66,12 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 # project information
 #
 ## // Z
-set (PROJECT_BUNDLE_NAME "WSJT-Z")
+# Omni-JT branding and safety constants (single source of truth for easy rename)
+set (OMNIJT_APP_NAME "Omni-JT" CACHE STRING "Application name (folder, ini, exe, title)")
+set (OMNIJT_VERSION "0.1.0-alpha1" CACHE STRING "Omni-JT version string")
+option (OMNIJT_RX_ONLY "Hard-disable all TX/PTT paths for RX-only test builds" ON)
+
+set (PROJECT_BUNDLE_NAME "${OMNIJT_APP_NAME}")
 set (PROJECT_VENDOR "SQ9FVE")
 set (PROJECT_CONTACT "SQ9FVE")
 set (PROJECT_COPYRIGHT "Copyright (C) 2001-2026 by SQ9FVE")
@@ -227,6 +232,7 @@ set (wsjt_qt_CXXSRCS
   SampleDownloader/RemoteFile.cpp
   DisplayManual.cpp
   MultiSettings.cpp
+  omnijt/SettingsImport.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
@@ -1604,6 +1610,7 @@ if (WSJT_CREATE_WINMAIN)
 endif (WSJT_CREATE_WINMAIN)
 
 set_target_properties (wsjtx PROPERTIES
+  OUTPUT_NAME "${OMNIJT_APP_NAME}"
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Darwin/Info.plist.in"
   MACOSX_BUNDLE_INFO_STRING "${PROJECT_DESCRIPTION}"
   MACOSX_BUNDLE_ICON_FILE "${WSJTX_ICON_FILE}"

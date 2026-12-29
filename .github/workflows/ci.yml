@@ -1,0 +1,105 @@
+name: Build Omni-JT (Windows)
+
+on:
+  push:
+    branches: [ main, phase1 ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows-mingw64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (MINGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          pacboy: >-
+            gcc:p
+            gcc-fortran:p
+            cmake:p
+            ninja:p
+            pkgconf:p
+            qt5-base:p
+            qt5-multimedia:p
+            qt5-serialport:p
+            qt5-websockets:p
+            qt5-tools:p
+            qt5-activeqt:p
+            boost:p
+            fftw:p
+            hamlib:p
+            libusb:p
+            portaudio:p
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWSJT_GENERATE_DOCS=OFF \
+            -DWSJT_SKIP_MANPAGES=ON \
+            -DWSJT_BUILD_UTILS=OFF \
+            -DOMNIJT_RX_ONLY=ON
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          cmake --build build --parallel
+
+      - name: Stage and Bundle DLLs
+        run: |
+          set -euo pipefail
+          APP_NAME=$(grep -E '^set \(OMNIJT_APP_NAME ' CMakeLists.txt | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_VER=$(grep -E '^set \(OMNIJT_VERSION ' CMakeLists.txt | sed -E 's/.*"([^"]+)".*/\1/')
+          STAGE_DIR="stage/${APP_NAME}-${APP_VER}-win64"
+          rm -rf stage
+          cmake --install build --prefix "${STAGE_DIR}"
+
+          cp -f NOTICE.md COPYING "${STAGE_DIR}/"
+
+          # Deploy Qt5 runtime and plugins next to Omni-JT.exe
+          /mingw64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
+
+          # Copy all required MSYS2/MinGW64 runtime DLLs (Boost, FFTW, Hamlib, gfortran, libusb, etc.)
+          copy_deps() {
+            local target="$1"
+            ldd "$target" 2>/dev/null | awk '/\/mingw64\/bin\//{print $3}' | while read -r dll; do
+              if [ -f "$dll" ] && [ ! -f "${STAGE_DIR}/bin/$(basename "$dll")" ]; then
+                cp -f "$dll" "${STAGE_DIR}/bin/"
+              fi
+            done
+          }
+
+          # Iterate twice to pick up transitive DLL dependencies
+          for pass in 1 2; do
+            for f in "${STAGE_DIR}"/bin/*.exe "${STAGE_DIR}"/bin/*.dll; do
+              [ -f "$f" ] && copy_deps "$f"
+            done
+          done
+
+          ls -la "${STAGE_DIR}/bin" | head -n 40
+          echo "ZIP_NAME=${APP_NAME}-${APP_VER}-win64.zip" >> "$GITHUB_ENV"
+          echo "STAGE_DIR=${STAGE_DIR}" >> "$GITHUB_ENV"
+
+      - name: Create single win64 zip
+        shell: pwsh
+        run: |
+          $zipPath = Join-Path (Get-Location) $env:ZIP_NAME
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Compress-Archive -Path $env:STAGE_DIR -DestinationPath $zipPath -CompressionLevel Optimal
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload win64 zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}
+          if-no-files-found: error

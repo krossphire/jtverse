@@ -1123,6 +1123,9 @@ void Configuration::transceiver_mode (MODE mode)
 
 void Configuration::transceiver_ptt (bool on)
 {
+#if OMNIJT_RX_ONLY
+  on = false;
+#endif
   LOG_TRACE (on << ' ' << m_->cached_rig_state_);
   m_->transceiver_ptt (on);
 }
@@ -4055,6 +4058,9 @@ void Configuration::impl::transceiver_mode (MODE m)
 
 void Configuration::impl::transceiver_ptt (bool on)
 {
+#if OMNIJT_RX_ONLY
+  on = false;
+#endif
   cached_rig_state_.online (true); // we want the rig online
   set_cached_mode ();
   cached_rig_state_.ptt (on);

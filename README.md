@@ -1,3 +1,14 @@
+# Omni-JT (Unofficial Multi-QSO Fork of WSJT-Z)
+
+**Omni-JT** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.23, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding multi-QSO FT8/FT4 capability while preserving WSJT-Z's familiar workflow.
+
+- **License:** GNU General Public License v3.0 (COPYING).
+- **Attribution:** Credits to **Joe Taylor, K1JT** and the **WSJT Development Group** (WSJT-X), and **SQ9FVE** (WSJT-Z). See NOTICE.md.
+- **Disclaimer:** Omni-JT is unofficial and is not affiliated with or endorsed by the WSJT-X Development Group or SQ9FVE / WSJT-Z.
+- **Safety:** Early alpha builds are compiled with OMNIJT_RX_ONLY=1, which hard-disables all TX and PTT paths at compile time.
+
+---
+
 <p align="center">
   <img src="docs/wsjtz_icon.png" alt="WSJT-Z" width="160">
 </p>

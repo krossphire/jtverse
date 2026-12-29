@@ -98,6 +98,7 @@
 #include "SampleDownloader.hpp"
 #include "Audio/BWFFile.hpp"
 #include "MultiSettings.hpp"
+#include "omnijt/SettingsImport.hpp"
 #include "validators/MaidenheadLocatorValidator.hpp"
 #include "validators/CallsignValidator.hpp"
 #include "EqualizationToolsDialog.hpp"
@@ -593,6 +594,30 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   memset(ipc_qmap,0,memSize);         //Zero all of QMAP shared memory
   mem_qmap.unlock();
 
+  // Omni-JT: File -> Re-import settings from WSJT-X/WSJT-Z (read-only on source, backs up current ini).
+  {
+    auto * reimportAction = new QAction (tr ("Re-import settings from WSJT-X/WSJT-Z..."), this);
+    ui->menuFile->insertAction (ui->actionExit, reimportAction);
+    ui->menuFile->insertSeparator (ui->actionExit);
+    connect (reimportAction, &QAction::triggered, this, [this] () {
+      if (omnijt::reimportSettingsInteractive (this))
+        {
+          m_skipWriteSettingsOnClose = true;
+        }
+    });
+  }
+
+#if OMNIJT_RX_ONLY
+  ui->autoButton->setChecked (false);
+  ui->autoButton->setEnabled (false);
+  ui->autoButton->setText (tr ("Enable TX (RX-only)"));
+  ui->autoButton->setToolTip (tr ("TX and PTT are hard-disabled in this RX-only test build."));
+  ui->tuneButton->setChecked (false);
+  ui->tuneButton->setEnabled (false);
+  ui->tuneButton->setText (tr ("Tune (RX-only)"));
+  ui->tuneButton->setToolTip (tr ("TX and PTT are hard-disabled in this RX-only test build."));
+#endif
+
   // Closedown.
   connect (ui->actionExit, &QAction::triggered, this, &QMainWindow::close);
 
@@ -912,7 +937,14 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       if (m_pskReporterView) m_pskReporterView->setFont(font);
     });
 
-  setWindowTitle (program_title () + " (WSJT-Z MOD by SQ9FVE " + QStringLiteral (VERSION_Z) + ")");
+  {
+    QString omniTitle = QStringLiteral (OMNIJT_APP_NAME) + " v" + QStringLiteral (OMNIJT_VERSION)
+                      + " (WSJT-Z " + QStringLiteral (VERSION_Z) + ")";
+#if OMNIJT_RX_ONLY
+    omniTitle += " [RX-only test build]";
+#endif
+    setWindowTitle (omniTitle);
+  }
 
 
   connect(&proc_jt9, &QProcess::readyReadStandardOutput, this, &MainWindow::readFromStdout);
@@ -2964,6 +2996,12 @@ void MainWindow::on_actionFT8WidebandDXCallSearch_toggled(bool checked) { m_FT8W
 
 void MainWindow::on_autoButton_clicked (bool checked)
 {
+#if OMNIJT_RX_ONLY
+  Q_UNUSED (checked);
+  ui->autoButton->setChecked (false);
+  m_auto = false;
+  return;
+#endif
   // Z
   if (checked) tx_watchdog(false);
   stopWRTimer.stop();             // stop a running Tx3 timer
@@ -3886,7 +3924,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
 {
   m_valid = false;              // suppresses subprocess errors
   m_config.transceiver_offline ();
-  writeSettings ();
+  if (!m_skipWriteSettingsOnClose) writeSettings ();
   if(m_astroWidget) m_astroWidget.reset ();
   m_guiTimer.stop ();
   m_prefixes.reset ();
@@ -6793,8 +6831,10 @@ void MainWindow::guiUpdate()
       }
 
       setXIT (ui->TxFreqSpinBox->value ());
+#if !OMNIJT_RX_ONLY
       m_config.transceiver_ptt (true); //Assert the PTT
       m_tx_when_ready = true;
+#endif
     }
 //    if(!m_bTxTime and !m_tune and (m_mode!="FT4" and m_mode!="FT2")) m_btxok=false;       //Time to stop transmitting
     if(!m_bTxTime and !m_tune) m_btxok=false;       //Time to stop transmitting
@@ -7378,6 +7418,9 @@ void MainWindow::useNextCall()
 
 void MainWindow::startTx2()
 {
+#if OMNIJT_RX_ONLY
+  return;
+#endif
   bool modulator_active;
   bool tci_active = m_tci_audio;
   if (tci_active) modulator_active = m_tci_mod_active;
@@ -10899,6 +10942,12 @@ void MainWindow::on_rptSpinBox_valueChanged(int n)
 
 void MainWindow::on_tuneButton_clicked (bool checked)
 {
+#if OMNIJT_RX_ONLY
+  Q_UNUSED (checked);
+  ui->tuneButton->setChecked (false);
+  m_tune = false;
+  return;
+#endif
   // Z
   if (checked) tx_watchdog(false);
   // prevent tuning on top of a SuperFox message
@@ -11232,6 +11281,10 @@ void MainWindow::rigFailure (QString const& reason)
 
 void MainWindow::transmit (double snr)
 {
+#if OMNIJT_RX_ONLY
+  Q_UNUSED (snr);
+  return;
+#endif
   double toneSpacing=0.0;
   if (m_mode == "JT65") {
     if(m_nSubMode==0) toneSpacing=11025.0/4096.0;
