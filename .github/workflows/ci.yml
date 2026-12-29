@@ -91,7 +91,7 @@ jobs:
           cp -f /c/hamlib/bin/libhamlib*.dll "${STAGE_DIR}/bin/"
 
           # Deploy Qt5 runtime and plugins next to JTverse.exe
-          /ucrt64/bin/windeployqt-qt5.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
+          /ucrt64/bin/windeployqt-qt5.exe --no-translations --no-compiler-runtime --no-angle --no-opengl-sw "${STAGE_DIR}/bin/${APP_NAME}.exe"
 
           # Copy all required UCRT64 runtime DLLs (Boost, FFTW, gfortran, libusb, stdc++, etc.)
           copy_deps() {
