@@ -53,10 +53,17 @@ jobs:
       - name: Configure
         run: |
           set -euo pipefail
-          export PATH="/c/hamlib/bin:$PATH"
+          gcc --version | head -n 1
+          gfortran --version | head -n 1
+          UCRT_WIN=$(cygpath -m /ucrt64)
+          export PATH="$PATH:/c/hamlib/bin"
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="C:/hamlib;C:/msys64/ucrt64" \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_Fortran_COMPILER=gfortran \
+            -DCMAKE_Fortran_FLAGS="-fallow-argument-mismatch" \
+            -DCMAKE_PREFIX_PATH="C:/hamlib;${UCRT_WIN}" \
             -DHamlib_INCLUDE_DIR="C:/hamlib/include" \
             -DHamlib_LIBRARY="C:/hamlib/lib/libhamlib.dll.a" \
             -DWSJT_GENERATE_DOCS=OFF \
@@ -79,7 +86,7 @@ jobs:
           cmake --install build --prefix "${STAGE_DIR}"
 
           cp -f NOTICE.md COPYING "${STAGE_DIR}/"
-          cp -f /c/hamlib/bin/*.dll "${STAGE_DIR}/bin/"
+          cp -f /c/hamlib/bin/libhamlib*.dll "${STAGE_DIR}/bin/"
 
           # Deploy Qt5 runtime and plugins next to Omni-JT.exe
           /ucrt64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
