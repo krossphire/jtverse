@@ -1,0 +1,382 @@
+// JTverse, GPL-3, derived from WSJT-X/WSJT-Z
+
+#include "omnijt/JtverseSettingsTab.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+namespace omnijt
+{
+  namespace
+  {
+    int const kRuleRole = Qt::UserRole;
+    int const kAlwaysOnRole = Qt::UserRole + 1;
+
+    QString ruleTooltip (PriorityRule r)
+    {
+      switch (r)
+        {
+        case PriorityRule::NeededDxcc: return QObject::tr ("Prefer stations from a DXCC entity you have never worked.");
+        case PriorityRule::NeededDxccOnBand: return QObject::tr ("Prefer stations from a DXCC entity you have not worked on this band.");
+        case PriorityRule::NewCall: return QObject::tr ("Prefer callsigns that are not in your log.");
+        case PriorityRule::Distance: return QObject::tr ("Prefer the station furthest from you (needs a grid square in the decode).");
+        case PriorityRule::Snr: return QObject::tr ("Prefer the strongest signal.");
+        case PriorityRule::NeededCqZone: return QObject::tr ("Prefer stations in a CQ zone you have never worked.");
+        case PriorityRule::NeededItuZone: return QObject::tr ("Prefer stations in an ITU zone you have never worked.");
+        case PriorityRule::NeededGrid: return QObject::tr ("Prefer stations in a grid square you have never worked.");
+        case PriorityRule::NeededPrefix: return QObject::tr ("Prefer stations whose DXCC prefix (from cty.dat) is not in your log.");
+        case PriorityRule::NeededContinent: return QObject::tr ("Prefer stations on a continent you have never worked.");
+        case PriorityRule::NeededState: return QObject::tr ("Prefer US stations in a state you have not worked. States come from the USState.db callsign database.");
+        case PriorityRule::LotwUser: return QObject::tr ("Prefer stations that upload to LoTW, using WSJT-X's LoTW users list.");
+        case PriorityRule::SteadySnr: return QObject::tr ("Prefer stations whose signal stayed within 3 dB since the previous period.");
+        case PriorityRule::PreferCallersToMe: return QObject::tr ("Prefer stations that are calling you over stations calling CQ.");
+        case PriorityRule::AvoidPileups: return QObject::tr ("Prefer CQ stations that fewer other stations are calling.");
+        case PriorityRule::PotaSota: return QObject::tr ("Prefer stations calling CQ POTA, CQ SOTA or another special-event CQ.");
+        case PriorityRule::Favorites: return QObject::tr ("Prefer callsigns on your favorites list below.");
+        case PriorityRule::FirstComeTiebreak: return QObject::tr ("When everything above ties, pick the station decoded first. Unchecked: the last decoded wins ties.");
+        }
+      return QString ();
+    }
+
+    QString callsToText (std::unordered_set<std::string> const& s)
+    {
+      QStringList list;
+      for (auto const& c : s) list << QString::fromStdString (c);
+      list.sort ();
+      return list.join (QLatin1Char ('\n'));
+    }
+
+    std::unordered_set<std::string> textToCalls (QString const& t)
+    {
+      return deserializeCallList (t.toStdString ());
+    }
+  }
+
+  JtverseSettingsTab::JtverseSettingsTab (QWidget * parent)
+    : QWidget (parent)
+  {
+    auto * outer = new QVBoxLayout (this);
+    outer->setContentsMargins (0, 0, 0, 0);
+    auto * scroll = new QScrollArea (this);
+    scroll->setWidgetResizable (true);
+    scroll->setFrameShape (QFrame::NoFrame);
+    outer->addWidget (scroll);
+    auto * body = new QWidget (scroll);
+    scroll->setWidget (body);
+    auto * col = new QVBoxLayout (body);
+
+    auto * intro = new QLabel (tr ("Settings that exist only in JTverse. Everything on the other tabs works as in WSJT-Z."), body);
+    intro->setWordWrap (true);
+    col->addWidget (intro);
+
+    // ---- Multi-QSO ----
+    auto * mq = new QGroupBox (tr ("Multi-QSO"), body);
+    auto * mqForm = new QFormLayout (mq);
+    m_maxQsos = new QComboBox (mq);
+    m_maxQsos->addItem (QStringLiteral ("1"), 1);
+    m_maxQsos->addItem (QStringLiteral ("2"), 2);
+    m_maxQsos->addItem (QStringLiteral ("3"), 3);
+    m_maxQsos->setMaximumWidth (70);
+    m_maxQsos->setToolTip (tr ("How many FT8/FT4 QSOs to run at the same time. 1 is normal WSJT-Z behavior. This is the same setting as the Max QSOs box on the main window."));
+    mqForm->addRow (tr ("Max simultaneous QSOs:"), m_maxQsos);
+
+    m_simulate = new QCheckBox (tr ("Simulate multi-QSO from live decodes (RX-only)"), mq);
+    m_simulate->setToolTip (tr ("Runs the multi-QSO sequencer on live band decodes without transmitting, so you can watch slot picks, retries and bumping. Same as the Sim box on the main window."));
+    mqForm->addRow (QString (), m_simulate);
+
+    m_simUdp = new QCheckBox (tr ("Send simulated QSOs to UDP logger"), mq);
+    m_simUdp->setToolTip (tr ("Off by default. When off, simulated QSOs are written only to sim_qsos.adi in the JTverse data folder and never reach your log or QLog."));
+    mqForm->addRow (QString (), m_simUdp);
+    col->addWidget (mq);
+
+    // ---- Priorities ----
+    auto * pr = new QGroupBox (tr ("Priorities (apply to all QSOs, Auto CQ and Auto Call)"), body);
+    auto * prLay = new QVBoxLayout (pr);
+    m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
+    m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
+    prLay->addWidget (m_alwaysDxcc);
+
+    auto * hint = new QLabel (tr ("Rules are tried from top to bottom. Tick a rule to use it; drag a row or use Up/Down to change its order."), pr);
+    hint->setWordWrap (true);
+    prLay->addWidget (hint);
+
+    auto * ruleRow = new QHBoxLayout ();
+    m_rules = new QListWidget (pr);
+    m_rules->setDragDropMode (QAbstractItemView::InternalMove);
+    m_rules->setDefaultDropAction (Qt::MoveAction);
+    m_rules->setSelectionMode (QAbstractItemView::SingleSelection);
+    m_rules->setMinimumHeight (400);
+    m_rules->setToolTip (tr ("Priority rules, highest first. Tick to enable, drag or use Up/Down to reorder."));
+    ruleRow->addWidget (m_rules, 1);
+    auto * btnCol = new QVBoxLayout ();
+    m_up = new QPushButton (tr ("Up"), pr);
+    m_up->setToolTip (tr ("Move the selected rule up (higher priority)."));
+    m_down = new QPushButton (tr ("Down"), pr);
+    m_down->setToolTip (tr ("Move the selected rule down (lower priority)."));
+    m_defaults = new QPushButton (tr ("Defaults"), pr);
+    m_defaults->setToolTip (tr ("Restore the default rule order and enabled rules."));
+    btnCol->addWidget (m_up);
+    btnCol->addWidget (m_down);
+    btnCol->addSpacing (12);
+    btnCol->addWidget (m_defaults);
+    btnCol->addStretch (1);
+    ruleRow->addLayout (btnCol);
+    prLay->addLayout (ruleRow);
+
+    auto * lists = new QHBoxLayout ();
+    auto * favBox = new QVBoxLayout ();
+    auto * favLabel = new QLabel (tr ("Favorites (one callsign per line):"), pr);
+    m_favorites = new QPlainTextEdit (pr);
+    m_favorites->setToolTip (tr ("Callsigns the Favorites rule prefers. One per line, or separated by commas or spaces."));
+    m_favorites->setMaximumHeight (80);
+    favLabel->setBuddy (m_favorites);
+    favBox->addWidget (favLabel);
+    favBox->addWidget (m_favorites);
+    auto * blkBox = new QVBoxLayout ();
+    auto * blkLabel = new QLabel (tr ("Blocklist (never picked):"), pr);
+    m_blocklist = new QPlainTextEdit (pr);
+    m_blocklist->setToolTip (tr ("Callsigns the multi-QSO sequencer never picks as a new QSO. One per line, or separated by commas or spaces."));
+    m_blocklist->setMaximumHeight (80);
+    blkLabel->setBuddy (m_blocklist);
+    blkBox->addWidget (blkLabel);
+    blkBox->addWidget (m_blocklist);
+    lists->addLayout (favBox);
+    lists->addLayout (blkBox);
+    prLay->addLayout (lists);
+    col->addWidget (pr);
+
+    connect (m_up, &QPushButton::clicked, this, [this] () { moveSelectedRule (-1); });
+    connect (m_down, &QPushButton::clicked, this, [this] () { moveSelectedRule (1); });
+    connect (m_defaults, &QPushButton::clicked, this, [this] () { buildRuleList (PriorityConfig::defaults ()); });
+    connect (m_rules, &QListWidget::currentRowChanged, this, [this] (int) { updateRuleButtons (); });
+    connect (m_rules->model (), &QAbstractItemModel::rowsMoved, this, [this] () {
+      // Keep the two "always on" rows at the bottom after a drag.
+      QSignalBlocker block (m_rules->model ());
+      QList<QListWidgetItem *> pinned;
+      for (int i = m_rules->count () - 1; i >= 0; --i)
+        {
+          if (m_rules->item (i)->data (kAlwaysOnRole).toBool ()) pinned.prepend (m_rules->takeItem (i));
+        }
+      for (auto * it : pinned) m_rules->addItem (it);
+      updateRuleButtons ();
+    });
+
+    // ---- Log ----
+    auto * lg = new QGroupBox (tr ("Log"), body);
+    auto * lgLay = new QVBoxLayout (lg);
+    auto * reminder = new QLabel (tr ("Import your latest log so priorities know what you've worked."), lg);
+    reminder->setToolTip (tr ("Needed DXCC, new call, zones, grids and the other log-based rules are only as good as the log JTverse can see (wsjtx_log.adi in the JTverse data folder)."));
+    QFont bf = reminder->font ();
+    bf.setBold (true);
+    reminder->setFont (bf);
+    lgLay->addWidget (reminder);
+    m_logStatus = new QLabel (lg);
+    m_logStatus->setToolTip (tr ("The worked-before log JTverse reads for priority decisions."));
+    m_logStatus->setTextInteractionFlags (Qt::TextSelectableByMouse);
+    lgLay->addWidget (m_logStatus);
+    auto * spacing = new QLabel (tr ("UDP log messages for QSOs that finish together are sent %1 seconds apart.").arg (2), lg);
+    spacing->setToolTip (tr ("Fixed at 2 seconds so several QSOs ending in the same period do not flood your logger."));
+    spacing->setEnabled (false);
+    lgLay->addWidget (spacing);
+    col->addWidget (lg);
+
+    // ---- Diagnostics ----
+    auto * dg = new QGroupBox (tr ("Diagnostics (local files only, nothing is uploaded)"), body);
+    auto * dgLay = new QVBoxLayout (dg);
+    m_diagEnabled = new QCheckBox (tr ("Enable local diagnostics"), dg);
+    m_diagEnabled->setToolTip (tr ("Master switch for the diagnostics files in the JTverse diag folder."));
+    m_diagTxWav = new QCheckBox (tr ("Save TX WAV buffers (simulated TX audio)"), dg);
+    m_diagTxWav->setToolTip (tr ("Save the audio that would be transmitted each period as a WAV file, for checking the multi-stream signal."));
+    m_diagRxWav = new QCheckBox (tr ("Save RX period WAVs (same as Save > All)"), dg);
+    m_diagRxWav->setToolTip (tr ("Keep the received audio of every period as WAV files, like the Save > All menu option."));
+    m_diagEvents = new QCheckBox (tr ("Sequencer event log (pick, retry, bump, complete, abandon)"), dg);
+    m_diagEvents->setToolTip (tr ("Write one line per multi-QSO sequencer decision to events_YYYYMMDD.jsonl."));
+    m_diagRates = new QCheckBox (tr ("QSO rate statistics per Max QSOs setting"), dg);
+    m_diagRates->setToolTip (tr ("Track QSOs per hour, completions and abandons separately for 1, 2 and 3 slots."));
+    m_diagHealth = new QCheckBox (tr ("Timing and audio health log"), dg);
+    m_diagHealth->setToolTip (tr ("Log decode time, sequencing time, and any audio guard or clipping events each period."));
+    for (auto * cb : {m_diagEnabled, m_diagTxWav, m_diagRxWav, m_diagEvents, m_diagRates, m_diagHealth})
+      {
+        dgLay->addWidget (cb);
+      }
+    auto * dgForm = new QFormLayout ();
+    m_diagMaxAge = new QSpinBox (dg);
+    m_diagMaxAge->setRange (1, 365);
+    m_diagMaxAge->setSuffix (tr (" days"));
+    m_diagMaxAge->setToolTip (tr ("Delete diagnostics files older than this. Default 14 days."));
+    dgForm->addRow (tr ("Keep files for at most:"), m_diagMaxAge);
+    m_diagMaxSize = new QSpinBox (dg);
+    m_diagMaxSize->setRange (10, 102400);
+    m_diagMaxSize->setSuffix (tr (" MB"));
+    m_diagMaxSize->setToolTip (tr ("Delete the oldest diagnostics files when the folder grows past this. Default 2048 MB."));
+    dgForm->addRow (tr ("Folder size limit:"), m_diagMaxSize);
+    dgLay->addLayout (dgForm);
+    auto * folderRow = new QHBoxLayout ();
+    m_diagFolder = new QLabel (dg);
+    m_diagFolder->setTextInteractionFlags (Qt::TextSelectableByMouse);
+    auto * openBtn = new QPushButton (tr ("Open diagnostics folder"), dg);
+    openBtn->setToolTip (tr ("Open the folder where diagnostics files are saved."));
+    connect (openBtn, &QPushButton::clicked, this, [this] () { Q_EMIT openDiagnosticsFolderRequested (); });
+    folderRow->addWidget (m_diagFolder, 1);
+    folderRow->addWidget (openBtn);
+    dgLay->addLayout (folderRow);
+    col->addWidget (dg);
+
+    // ---- TX (disabled) ----
+    auto * tx = new QGroupBox (tr ("TX"), body);
+    auto * txLay = new QVBoxLayout (tx);
+    auto * txNote = new QLabel (tr ("This is an RX-only test build. Multi-stream transmit and TX unlock are not available."), tx);
+    txNote->setWordWrap (true);
+    txNote->setToolTip (tr ("Transmitting several QSOs at once will only be offered after the dummy-load linearity tests."));
+    txLay->addWidget (txNote);
+    tx->setEnabled (false);
+    col->addWidget (tx);
+
+    col->addStretch (1);
+    setValues (JtverseSettingsValues {});
+  }
+
+  QListWidgetItem * JtverseSettingsTab::addRuleItem (PriorityRuleEntry const& e)
+  {
+    auto * item = new QListWidgetItem (QString::fromStdString (priorityRuleLabel (e.rule)), m_rules);
+    item->setData (kRuleRole, static_cast<int> (e.rule));
+    item->setData (kAlwaysOnRole, false);
+    item->setFlags ((item->flags () | Qt::ItemIsUserCheckable | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
+    bool checked = e.enabled;
+    QString tip = ruleTooltip (e.rule);
+    if (e.rule == PriorityRule::NeededState && !m_stateDataAvailable)
+      {
+        checked = false;
+        tip = tr ("Needs data: USState.db was not found, so US states cannot be looked up.");
+        item->setFlags (item->flags () & ~(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable));
+        item->setText (item->text () + tr (" (needs data)"));
+      }
+    item->setCheckState (checked ? Qt::Checked : Qt::Unchecked);
+    item->setToolTip (tip);
+    return item;
+  }
+
+  void JtverseSettingsTab::buildRuleList (PriorityConfig const& cfg)
+  {
+    m_rules->clear ();
+    auto full = cfg;
+    // Make sure every known rule is listed even if the config is partial.
+    for (auto r : allPriorityRules ())
+      {
+        bool present = false;
+        for (auto const& e : full.rules) if (e.rule == r) { present = true; break; }
+        if (!present) full.rules.push_back ({r, false});
+      }
+    for (auto const& e : full.rules) addRuleItem (e);
+
+    auto addAlwaysOn = [this] (QString const& text, QString const& tip) {
+      auto * item = new QListWidgetItem (text, m_rules);
+      item->setData (kAlwaysOnRole, true);
+      item->setFlags (Qt::ItemIsUserCheckable);
+      item->setCheckState (Qt::Checked);
+      item->setToolTip (tip);
+    };
+    addAlwaysOn (tr ("Honor directed CQs (always on)"),
+                 tr ("Always on: a directed CQ such as CQ EU or CQ DX is only answered when it is meant for you."));
+    addAlwaysOn (tr ("Skip dupes on band and mode (always on)"),
+                 tr ("Always on: a station already worked on this band and mode is not picked again."));
+    updateRuleButtons ();
+  }
+
+  void JtverseSettingsTab::moveSelectedRule (int delta)
+  {
+    int const row = m_rules->currentRow ();
+    int const target = row + delta;
+    if (row < 0 || target < 0) return;
+    auto * item = m_rules->item (row);
+    if (!item || item->data (kAlwaysOnRole).toBool ()) return;
+    if (target >= m_rules->count () || m_rules->item (target)->data (kAlwaysOnRole).toBool ()) return;
+    m_rules->takeItem (row);
+    m_rules->insertItem (target, item);
+    m_rules->setCurrentRow (target);
+    updateRuleButtons ();
+  }
+
+  void JtverseSettingsTab::updateRuleButtons ()
+  {
+    int const row = m_rules->currentRow ();
+    bool const movable = row >= 0 && !m_rules->item (row)->data (kAlwaysOnRole).toBool ();
+    m_up->setEnabled (movable && row > 0);
+    bool downOk = movable && row + 1 < m_rules->count () && !m_rules->item (row + 1)->data (kAlwaysOnRole).toBool ();
+    m_down->setEnabled (downOk);
+  }
+
+  void JtverseSettingsTab::setValues (JtverseSettingsValues const& v)
+  {
+    m_maxQsos->setCurrentIndex (qBound (1, v.maxQsos, 3) - 1);
+    m_simulate->setChecked (v.simulate);
+    m_simUdp->setChecked (v.simSendUdpLog);
+    m_alwaysDxcc->setChecked (v.priority.alwaysPrioritizeNeededDxcc);
+    buildRuleList (v.priority);
+    m_favorites->setPlainText (callsToText (v.priority.favorites));
+    m_blocklist->setPlainText (callsToText (v.priority.blocklist));
+    m_diagEnabled->setChecked (v.diag.enabled);
+    m_diagTxWav->setChecked (v.diag.saveTxWav);
+    m_diagRxWav->setChecked (v.diag.saveRxWav);
+    m_diagEvents->setChecked (v.diag.eventLog);
+    m_diagRates->setChecked (v.diag.rateStats);
+    m_diagHealth->setChecked (v.diag.healthLog);
+    m_diagMaxAge->setValue (qBound (1, v.diag.maxAgeDays, 365));
+    m_diagMaxSize->setValue (qBound (10, v.diag.maxSizeMb, 102400));
+  }
+
+  JtverseSettingsValues JtverseSettingsTab::values () const
+  {
+    JtverseSettingsValues v;
+    v.maxQsos = m_maxQsos->currentIndex () + 1;
+    v.simulate = m_simulate->isChecked ();
+    v.simSendUdpLog = m_simUdp->isChecked ();
+    v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
+    v.priority.rules.clear ();
+    for (int i = 0; i < m_rules->count (); ++i)
+      {
+        auto * item = m_rules->item (i);
+        if (item->data (kAlwaysOnRole).toBool ()) continue;
+        auto rule = static_cast<PriorityRule> (item->data (kRuleRole).toInt ());
+        v.priority.rules.push_back ({rule, item->checkState () == Qt::Checked});
+      }
+    v.priority.favorites = textToCalls (m_favorites->toPlainText ());
+    v.priority.blocklist = textToCalls (m_blocklist->toPlainText ());
+    v.diag.enabled = m_diagEnabled->isChecked ();
+    v.diag.saveTxWav = m_diagTxWav->isChecked ();
+    v.diag.saveRxWav = m_diagRxWav->isChecked ();
+    v.diag.eventLog = m_diagEvents->isChecked ();
+    v.diag.rateStats = m_diagRates->isChecked ();
+    v.diag.healthLog = m_diagHealth->isChecked ();
+    v.diag.maxAgeDays = m_diagMaxAge->value ();
+    v.diag.maxSizeMb = m_diagMaxSize->value ();
+    return v;
+  }
+
+  void JtverseSettingsTab::setLogStatus (QString const& text)
+  {
+    m_logStatus->setText (text);
+  }
+
+  void JtverseSettingsTab::setStateDataAvailable (bool available)
+  {
+    m_stateDataAvailable = available;
+  }
+
+  void JtverseSettingsTab::setDiagnosticsFolder (QString const& dir)
+  {
+    m_diagFolder->setText (tr ("Folder: %1").arg (QDir::toNativeSeparators (dir)));
+  }
+}

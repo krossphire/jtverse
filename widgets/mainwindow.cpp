@@ -57,6 +57,11 @@
 #include <QSqlQuery>
 #include <QSqlDatabase>
 #include <QSqlError>
+#include <map>
+#include <set>
+#include <QFileInfo>
+#include <QTabWidget>
+#include <QDialog>
 #include "unfilteredview.h"
 #include "pskreporterwidget.h"
 #include "DXStationMap.h"
@@ -622,6 +627,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
 #endif
   setupMultiQsoUi ();
   setupDiagnosticsUi ();
+  setupJtverseSettingsTab ();
 
   // Closedown.
   connect (ui->actionExit, &QAction::triggered, this, &QMainWindow::close);
@@ -1803,6 +1809,8 @@ void MainWindow::writeSettings()
   m_settings->setValue ("MultiQSO/SimSendUdpLog", m_simSendUdpLog);
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
+  m_settings->setValue ("MultiQSO/Favorites", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().favorites)));
+  m_settings->setValue ("MultiQSO/Blocklist", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().blocklist)));
   if (m_simMultiQsoCheck) m_settings->setValue ("MultiQSO/Simulate", m_simMultiQsoCheck->isChecked ());
   m_settings->setValue ("MultiQSO/TargetPeakDbfs", m_multiStreamTargetPeakDbfs);
   m_settings->setValue ("MultiQSO/TxUnlock", m_multiStreamTxUnlock);
@@ -2064,6 +2072,8 @@ void MainWindow::readSettings()
     m_simSendUdpLog = m_settings->value ("MultiQSO/SimSendUdpLog", false).toBool ();
     auto pcfg = omnijt::PriorityConfig::deserialize (m_settings->value ("MultiQSO/PriorityRules").toString ().toStdString ());
     pcfg.alwaysPrioritizeNeededDxcc = m_settings->value ("MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
+    pcfg.favorites = omnijt::deserializeCallList (m_settings->value ("MultiQSO/Favorites").toString ().toStdString ());
+    pcfg.blocklist = omnijt::deserializeCallList (m_settings->value ("MultiQSO/Blocklist").toString ().toStdString ());
     m_multiQsoSequencer.setPriorityConfig (pcfg);
     if (m_maxQsosCombo) m_maxQsosCombo->setCurrentIndex (maxQ - 1);
     m_multiQsoSequencer.setMaxQsos (maxQ);
@@ -3547,6 +3557,11 @@ void MainWindow::statusChanged()
 
 bool MainWindow::eventFilter (QObject * object, QEvent * event)
 {
+  // JTverse: refresh the JTverse settings tab from the live values each time Settings opens.
+  if (m_jtverseTab && event->type () == QEvent::Show && object == m_config.dialog_widget ())
+    {
+      loadJtverseSettingsTab ();
+    }
   if (object == &mode_switch_status_label && event->type () == QEvent::MouseButtonPress)
     {
       auto * mouse_event = static_cast<QMouseEvent *> (event);
@@ -16483,6 +16498,30 @@ void MainWindow::setupMultiQsoUi ()
   m_multiQsoLogTimer.start ();
 }
 
+namespace {
+
+QString mqBaseCall (QString call)
+{
+  call = call.trimmed ().toUpper ();
+  if (call.startsWith ('<') && call.endsWith ('>')) call = call.mid (1, call.size () - 2);
+  return Radio::base_callsign (call).toUpper ();
+}
+
+QString mqAdifField (QString const& rec, QString const& name)
+{
+  int i = rec.indexOf (QLatin1Char ('<') + name + QLatin1Char (':'), 0, Qt::CaseInsensitive);
+  if (i < 0) return QString ();
+  int close = rec.indexOf (QLatin1Char ('>'), i);
+  if (close < 0) return QString ();
+  QString const lenStr = rec.mid (i + name.size () + 2, close - (i + name.size () + 2)).section (QLatin1Char (':'), 0, 0);
+  bool ok = false;
+  int const len = lenStr.toInt (&ok);
+  if (!ok || len < 0) return QString ();
+  return rec.mid (close + 1, len).trimmed ();
+}
+
+} // namespace
+
 void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
 {
   if (m_multiQsoSequencer.maxQsos () <= 1) return;
@@ -16509,6 +16548,7 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
 
   QString const fromCall = QString::fromStdString (in.fromCall);
   QString const grid = QString::fromStdString (in.grid);
+  QString const myCallUpperForMq = m_config.my_callsign ().trimmed ().toUpper ();
 
   auto const looked_up = m_logBook.countries ()->lookup (fromCall);
   in.country = looked_up.entity_name.toStdString ();
@@ -16523,6 +16563,28 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
   in.neededDxccOnBand = !countryB4Band && !looked_up.entity_name.isEmpty ();
   in.newCall = !callB4;
   in.dupeOnBandMode = callB4Band;
+
+  // alpha3 priority enrichment
+  bool const knownEntity = !looked_up.entity_name.isEmpty ();
+  in.neededCqZone = knownEntity && !cqzB4;
+  in.neededItuZone = knownEntity && !ituzB4;
+  in.neededContinent = knownEntity && !contB4;
+  in.neededGrid = !grid.isEmpty () && !gridB4;
+  in.prefix = looked_up.primary_prefix.toUpper ().toStdString ();
+  in.addressedToMe = !myCallUpperForMq.isEmpty ()
+      && QString::fromStdString (in.toCall).compare (myCallUpperForMq, Qt::CaseInsensitive) == 0;
+  in.lotwUser = m_config.lotw_users ().user (fromCall);
+  refreshMultiQsoLogIndex ();
+  if (!looked_up.primary_prefix.isEmpty ())
+    {
+      in.neededPrefix = !m_mqWorkedPrefixes.contains (looked_up.primary_prefix.toUpper ());
+    }
+  if (looked_up.entity_name == QStringLiteral ("United States"))
+    {
+      QString const st = jtverseStateForCall (mqBaseCall (fromCall));
+      in.state = st.toStdString ();
+      in.neededState = !st.isEmpty () && !m_mqWorkedStates.contains (st);
+    }
 
   if (!grid.isEmpty () && !m_config.my_grid ().isEmpty ())
     {
@@ -16559,6 +16621,27 @@ void MainWindow::runMultiQsoPeriod ()
 
   std::vector<omnijt::DecodedInput> feed = std::move (m_pendingMultiQsoDecodes);
   m_pendingMultiQsoDecodes.clear ();
+
+  // AvoidPileups: for each CQ station, count other stations calling it this period.
+  {
+    std::map<std::string, std::set<std::string>> callersOf;
+    for (auto const& d : feed)
+      {
+        if (d.kind == omnijt::MessageKind::CQ || d.toCall.empty () || d.toCall == "CQ") continue;
+        if (d.fromCall.empty () || d.fromCall == d.toCall) continue;
+        callersOf[d.toCall].insert (d.fromCall);
+      }
+    for (auto& d : feed)
+      {
+        auto it = callersOf.find (d.fromCall);
+        if (it != callersOf.end ())
+          {
+            int n = static_cast<int> (it->second.size ());
+            if (it->second.count (myCall.toUpper ().toStdString ())) --n;
+            d.pileupCount = std::max (0, n);
+          }
+      }
+  }
 
 #if OMNIJT_RX_ONLY
   // In RX-only Sim + Run (Auto CQ) mode, nobody on the live band is answering
@@ -16673,49 +16756,24 @@ void MainWindow::runMultiQsoPeriod ()
 void MainWindow::setupDiagnosticsUi ()
 {
   if (!ui->menuFile) return;
+  // alpha3: all diagnostics settings live on Settings > JTverse. This menu is
+  // only a shortcut to that tab plus the folder and prune actions.
   auto * diagMenu = new QMenu (tr ("Diagnostics"), this);
   ui->menuFile->insertMenu (ui->actionExit, diagMenu);
 
-  auto * actEnable = diagMenu->addAction (tr ("Enable local diagnostics"));
-  actEnable->setCheckable (true);
-  actEnable->setChecked (m_diagConfig.enabled);
-  connect (actEnable, &QAction::toggled, this, [this] (bool on) {
-    m_diagConfig.enabled = on;
-    omnijt::Diag::instance ().setConfig (m_diagConfig);
-  });
-
-  auto * actTxWav = diagMenu->addAction (tr ("Save TX WAV buffers"));
-  actTxWav->setCheckable (true);
-  actTxWav->setChecked (m_diagConfig.saveTxWav);
-  connect (actTxWav, &QAction::toggled, this, [this] (bool on) {
-    m_diagConfig.saveTxWav = on;
-    omnijt::Diag::instance ().setConfig (m_diagConfig);
-  });
-
-  auto * actRxWav = diagMenu->addAction (tr ("Save RX period WAVs (Save > All)"));
-  actRxWav->setCheckable (true);
-  actRxWav->setChecked (m_diagConfig.saveRxWav);
-  connect (actRxWav, &QAction::toggled, this, [this] (bool on) {
-    m_diagConfig.saveRxWav = on;
-    omnijt::Diag::instance ().setConfig (m_diagConfig);
-    if (on && ui->actionSave_all) ui->actionSave_all->trigger ();
-    else if (!on && ui->actionNone) ui->actionNone->trigger ();
-  });
-
-  connect (diagMenu, &QMenu::aboutToShow, this, [this, actEnable, actTxWav, actRxWav] () {
-    QSignalBlocker b1 (actEnable);
-    QSignalBlocker b2 (actTxWav);
-    QSignalBlocker b3 (actRxWav);
-    actEnable->setChecked (m_diagConfig.enabled);
-    actTxWav->setChecked (m_diagConfig.saveTxWav);
-    actRxWav->setChecked (m_diagConfig.saveRxWav);
-  });
+  auto * actSettings = diagMenu->addAction (tr ("JTverse settings (diagnostics)..."));
+  actSettings->setToolTip (tr ("Open Settings on the JTverse tab, where the diagnostics options are."));
+  connect (actSettings, &QAction::triggered, this, [this] () { openJtverseSettingsTab (); });
 
   diagMenu->addSeparator ();
   auto * actOpen = diagMenu->addAction (tr ("Open diagnostics folder..."));
   connect (actOpen, &QAction::triggered, this, [] () {
     QString const dir = QString::fromStdString (omnijt::Diag::instance ().baseDir ());
-    if (!dir.isEmpty ()) QDesktopServices::openUrl (QUrl::fromLocalFile (dir));
+    if (!dir.isEmpty ())
+      {
+        QDir ().mkpath (dir);
+        QDesktopServices::openUrl (QUrl::fromLocalFile (dir));
+      }
   });
 
   auto * actPrune = diagMenu->addAction (tr ("Prune old diagnostics now"));
@@ -16784,4 +16842,224 @@ void MainWindow::drainMultiQsoLogQueue ()
     {
       m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalSimLogged);
     }
+}
+
+// ============================================================================
+// JTverse settings tab (alpha3) (GPL-3, derived from WSJT-X/WSJT-Z)
+// ============================================================================
+
+
+QString MainWindow::jtverseStateForCall (QString const& call)
+{
+  // Same named connection as stateLookup (), so the default SQLite connection
+  // used by the contest log is left alone.
+  static QString const kConnName = QStringLiteral ("usstate");
+  QSqlDatabase db;
+  if (QSqlDatabase::contains (kConnName))
+    {
+      db = QSqlDatabase::database (kConnName);
+    }
+  else
+    {
+      QString const path = m_config.data_dir ().absoluteFilePath (QStringLiteral ("USState.db"));
+      if (!QFileInfo::exists (path))
+        {
+          m_mqStateDbAvailable = false;
+          return QString ();
+        }
+      db = QSqlDatabase::addDatabase (QStringLiteral ("QSQLITE"), kConnName);
+      db.setDatabaseName (path);
+      if (!db.open ())
+        {
+          m_mqStateDbAvailable = false;
+          return QString ();
+        }
+    }
+  if (!db.isOpen ())
+    {
+      m_mqStateDbAvailable = false;
+      return QString ();
+    }
+  m_mqStateDbAvailable = true;
+  QSqlQuery q (db);
+  q.prepare (QStringLiteral ("SELECT state FROM USState WHERE call = (:call)"));
+  q.bindValue (QStringLiteral (":call"), call);
+  if (q.exec () && q.next ()) return q.value (0).toString ().trimmed ().toUpper ();
+  return QString ();
+}
+
+void MainWindow::refreshMultiQsoLogIndex ()
+{
+  QFileInfo const fi (m_logBook.path ());
+  QDateTime const stamp = fi.exists () ? fi.lastModified () : QDateTime ();
+  if (m_mqLogIndexValid && stamp == m_mqLogIndexStamp) return;
+  m_mqWorkedPrefixes.clear ();
+  m_mqWorkedStates.clear ();
+  QFile f (m_logBook.path ());
+  if (f.open (QIODevice::ReadOnly | QIODevice::Text))
+    {
+      QString const all = QString::fromLatin1 (f.readAll ());
+      QStringList const recs = all.split (QStringLiteral ("<eor>"), Qt::SkipEmptyParts, Qt::CaseInsensitive);
+      for (auto const& rec : recs)
+        {
+          QString const call = mqAdifField (rec, QStringLiteral ("call")).toUpper ();
+          if (call.isEmpty ()) continue;
+          auto const cty = m_logBook.countries ()->lookup (call);
+          if (!cty.primary_prefix.isEmpty ()) m_mqWorkedPrefixes.insert (cty.primary_prefix.toUpper ());
+          QString state = mqAdifField (rec, QStringLiteral ("state")).toUpper ();
+          if (cty.entity_name == QStringLiteral ("United States"))
+            {
+              if (state.isEmpty ()) state = jtverseStateForCall (mqBaseCall (call));
+              if (!state.isEmpty ()) m_mqWorkedStates.insert (state);
+            }
+        }
+    }
+  m_mqLogIndexStamp = stamp;
+  m_mqLogIndexValid = true;
+}
+
+void MainWindow::setupJtverseSettingsTab ()
+{
+  auto * dlg = qobject_cast<QDialog *> (m_config.dialog_widget ());
+  if (!dlg || m_jtverseTab) return;
+  auto * tabs = dlg->findChild<QTabWidget *> (QStringLiteral ("configuration_tabs"));
+  if (!tabs) return;
+
+  m_jtverseTab = new omnijt::JtverseSettingsTab (tabs);
+  int const idx = tabs->addTab (m_jtverseTab, tr ("JTverse"));
+  tabs->setTabToolTip (idx, tr ("Settings that exist only in JTverse: multi-QSO, priorities, log handoff and diagnostics."));
+
+  connect (m_jtverseTab, &omnijt::JtverseSettingsTab::openDiagnosticsFolderRequested, this, [] () {
+    QString const dir = QString::fromStdString (omnijt::Diag::instance ().baseDir ());
+    if (!dir.isEmpty ())
+      {
+        QDir ().mkpath (dir);
+        QDesktopServices::openUrl (QUrl::fromLocalFile (dir));
+      }
+  });
+
+  connect (dlg, &QDialog::accepted, this, [this] () { applyJtverseSettingsTab (); });
+  dlg->installEventFilter (this);
+
+  // Sequencer decisions -> diagnostics event log (callback keeps the sequencer Qt-free).
+  m_multiQsoSequencer.setEventCallback ([this] (omnijt::SequencerEventInfo const& ev) {
+    omnijt::SequencerEvent e;
+    e.type = ev.type;
+    e.slot = ev.slot;
+    e.maxQsos = m_multiQsoSequencer.maxQsos ();
+    e.parity = ev.txParity ? "odd" : "even";
+    e.mode = m_mode.toStdString ();
+    e.band = m_currentBand.toStdString ();
+    e.call = ev.call;
+    e.score = ev.score;
+    e.reason = ev.reason;
+    e.message = ev.message;
+    e.retries = ev.retries;
+    omnijt::Diag::event (e);
+  });
+
+  loadJtverseSettingsTab ();
+}
+
+void MainWindow::loadJtverseSettingsTab ()
+{
+  if (!m_jtverseTab) return;
+  omnijt::JtverseSettingsValues v;
+  v.maxQsos = m_multiQsoSequencer.maxQsos ();
+  v.simulate = m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ();
+  v.simSendUdpLog = m_simSendUdpLog;
+  v.priority = m_multiQsoSequencer.priorityConfig ();
+  v.diag = m_diagConfig;
+
+  // Probe state data availability before building the rule list.
+  jtverseStateForCall (QStringLiteral ("K5PO"));
+  m_jtverseTab->setStateDataAvailable (m_mqStateDbAvailable);
+  m_jtverseTab->setValues (v);
+  m_jtverseTab->setDiagnosticsFolder (QString::fromStdString (omnijt::Diag::instance ().baseDir ()));
+
+  QFileInfo const fi (m_logBook.path ());
+  if (fi.exists () && fi.size () > 0)
+    {
+      QFile f (fi.absoluteFilePath ());
+      int n = 0;
+      if (f.open (QIODevice::ReadOnly | QIODevice::Text))
+        {
+          n = QString::fromLatin1 (f.readAll ()).count (QStringLiteral ("<eor>"), Qt::CaseInsensitive);
+        }
+      m_jtverseTab->setLogStatus (tr ("Log: %1 QSOs in %2, last updated %3")
+                                  .arg (n)
+                                  .arg (QDir::toNativeSeparators (fi.absoluteFilePath ()))
+                                  .arg (fi.lastModified ().toString (QStringLiteral ("yyyy-MM-dd HH:mm"))));
+    }
+  else
+    {
+      m_jtverseTab->setLogStatus (tr ("Log: no worked-before log found yet (%1). Import your log before relying on priorities.")
+                                  .arg (QDir::toNativeSeparators (fi.absoluteFilePath ())));
+    }
+}
+
+void MainWindow::applyJtverseSettingsTab ()
+{
+  if (!m_jtverseTab) return;
+  auto const v = m_jtverseTab->values ();
+
+  m_simSendUdpLog = v.simSendUdpLog;
+  m_multiQsoSequencer.setPriorityConfig (v.priority);
+
+  if (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked () != v.simulate)
+    {
+      m_simMultiQsoCheck->setChecked (v.simulate);
+    }
+
+  int const n = qBound (1, v.maxQsos, 3);
+  if (m_maxQsosCombo && m_maxQsosCombo->currentIndex () != n - 1)
+    {
+      m_maxQsosCombo->setCurrentIndex (n - 1);   // combo handler updates sequencer and strip
+    }
+  else
+    {
+      m_multiQsoSequencer.setMaxQsos (n);
+      if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (n);
+    }
+
+  bool const rxWavChanged = (m_diagConfig.saveRxWav != v.diag.saveRxWav);
+  m_diagConfig = v.diag;
+  omnijt::Diag::instance ().setConfig (m_diagConfig);
+  if (rxWavChanged)
+    {
+      if (m_diagConfig.saveRxWav && ui->actionSave_all) ui->actionSave_all->trigger ();
+      else if (!m_diagConfig.saveRxWav && ui->actionNone) ui->actionNone->trigger ();
+    }
+
+  if (m_settings)
+    {
+      m_settings->setValue (QStringLiteral ("MultiQSO/MaxQSOs"), n);
+      m_settings->setValue (QStringLiteral ("MultiQSO/SimSendUdpLog"), m_simSendUdpLog);
+      m_settings->setValue (QStringLiteral ("MultiQSO/AlwaysPrioritizeNeededDXCC"), v.priority.alwaysPrioritizeNeededDxcc);
+      m_settings->setValue (QStringLiteral ("MultiQSO/PriorityRules"), QString::fromStdString (v.priority.serialize ()));
+      m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
+      m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
+      m_settings->setValue (QStringLiteral ("MultiQSO/Simulate"), v.simulate);
+      m_settings->setValue (QStringLiteral ("Diagnostics/Enabled"), m_diagConfig.enabled);
+      m_settings->setValue (QStringLiteral ("Diagnostics/SaveTxWav"), m_diagConfig.saveTxWav);
+      m_settings->setValue (QStringLiteral ("Diagnostics/SaveRxWav"), m_diagConfig.saveRxWav);
+      m_settings->setValue (QStringLiteral ("Diagnostics/EventLog"), m_diagConfig.eventLog);
+      m_settings->setValue (QStringLiteral ("Diagnostics/RateStats"), m_diagConfig.rateStats);
+      m_settings->setValue (QStringLiteral ("Diagnostics/HealthLog"), m_diagConfig.healthLog);
+      m_settings->setValue (QStringLiteral ("Diagnostics/MaxAgeDays"), m_diagConfig.maxAgeDays);
+      m_settings->setValue (QStringLiteral ("Diagnostics/MaxSizeMB"), m_diagConfig.maxSizeMb);
+      m_settings->sync ();
+    }
+}
+
+void MainWindow::openJtverseSettingsTab ()
+{
+  auto * dlg = qobject_cast<QDialog *> (m_config.dialog_widget ());
+  auto * tabs = dlg ? dlg->findChild<QTabWidget *> (QStringLiteral ("configuration_tabs")) : nullptr;
+  if (tabs && m_jtverseTab)
+    {
+      int const idx = tabs->indexOf (m_jtverseTab);
+      if (idx >= 0) tabs->setCurrentIndex (idx);
+    }
+  on_actionSettings_triggered ();
 }

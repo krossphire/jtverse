@@ -49,6 +49,7 @@
 #include "omnijt/Diag.hpp"
 #include <QElapsedTimer>
 #include "omnijt/MultiQsoSlotStrip.hpp"
+#include "omnijt/JtverseSettingsTab.hpp"
 
 class QComboBox;
 class QCheckBox;
@@ -1178,6 +1179,20 @@ private:
   bool m_multiStreamTxUnlock {false}; // Default OFF; ignored when OMNIJT_RX_ONLY=1
   omnijt::DiagConfig m_diagConfig;
   QElapsedTimer m_diagDecodeTimer;
+
+  // JTverse settings tab (alpha3)
+  void setupJtverseSettingsTab ();
+  void loadJtverseSettingsTab ();
+  void applyJtverseSettingsTab ();
+  void openJtverseSettingsTab ();
+  void refreshMultiQsoLogIndex ();
+  QString jtverseStateForCall (QString const& call);
+  omnijt::JtverseSettingsTab * m_jtverseTab {nullptr};
+  QSet<QString> m_mqWorkedPrefixes;
+  QSet<QString> m_mqWorkedStates;
+  QDateTime m_mqLogIndexStamp;
+  bool m_mqLogIndexValid {false};
+  bool m_mqStateDbAvailable {false};
 };
 
 extern int killbyname(const char* progName);

@@ -84,27 +84,36 @@ bool isActivityTag (std::string const& t)
       || t == "COTA" || t == "BOTA" || t == "VOTA" || t == "SKCC";
 }
 
-std::string ruleToName (PriorityRule r)
-{
-  switch (r)
-    {
-    case PriorityRule::NeededDxcc: return "NeededDxcc";
-    case PriorityRule::NeededDxccOnBand: return "NeededDxccOnBand";
-    case PriorityRule::NewCall: return "NewCall";
-    case PriorityRule::Distance: return "Distance";
-    case PriorityRule::Snr: return "Snr";
-    }
-  return "Snr";
-}
+struct RuleInfo { PriorityRule rule; char const * name; char const * label; bool defaultEnabled; };
 
-bool nameToRule (std::string const& name, PriorityRule& out)
+RuleInfo const kRules[] = {
+  {PriorityRule::NeededDxcc,        "NeededDxcc",        "Needed DXCC", true},
+  {PriorityRule::NeededDxccOnBand,  "NeededDxccOnBand",  "Needed DXCC on this band", true},
+  {PriorityRule::NewCall,           "NewCall",           "New callsign (never worked)", true},
+  {PriorityRule::Distance,          "Distance",          "Distance (furthest first)", true},
+  {PriorityRule::Snr,               "Snr",               "Signal strength (strongest first)", true},
+  {PriorityRule::NeededCqZone,      "NeededCqZone",      "Needed CQ zone", false},
+  {PriorityRule::NeededItuZone,     "NeededItuZone",     "Needed ITU zone", false},
+  {PriorityRule::NeededGrid,        "NeededGrid",        "Needed grid square", false},
+  {PriorityRule::NeededPrefix,      "NeededPrefix",      "Needed prefix", false},
+  {PriorityRule::NeededContinent,   "NeededContinent",   "Needed continent", false},
+  {PriorityRule::NeededState,       "NeededState",       "Needed US state", false},
+  {PriorityRule::LotwUser,          "LotwUser",          "LoTW user", true},
+  {PriorityRule::SteadySnr,         "SteadySnr",         "Steady signal (SNR not fading)", false},
+  {PriorityRule::PreferCallersToMe, "PreferCallersToMe", "Prefer stations calling me", false},
+  {PriorityRule::AvoidPileups,      "AvoidPileups",      "Avoid pileups (fewest callers first)", false},
+  {PriorityRule::PotaSota,          "PotaSota",          "POTA / SOTA / special event CQ", false},
+  {PriorityRule::Favorites,         "Favorites",         "Favorites list", false},
+  {PriorityRule::FirstComeTiebreak, "FirstComeTiebreak", "First decoded wins ties", true},
+};
+
+std::string trimCopy (std::string const& s)
 {
-  if (name == "NeededDxcc") { out = PriorityRule::NeededDxcc; return true; }
-  if (name == "NeededDxccOnBand") { out = PriorityRule::NeededDxccOnBand; return true; }
-  if (name == "NewCall") { out = PriorityRule::NewCall; return true; }
-  if (name == "Distance") { out = PriorityRule::Distance; return true; }
-  if (name == "Snr") { out = PriorityRule::Snr; return true; }
-  return false;
+  size_t b = 0;
+  while (b < s.size () && std::isspace (static_cast<unsigned char> (s[b]))) ++b;
+  size_t e = s.size ();
+  while (e > b && std::isspace (static_cast<unsigned char> (s[e - 1]))) --e;
+  return s.substr (b, e - b);
 }
 
 } // namespace
@@ -123,18 +132,47 @@ char const * qsoStepName (QsoStep step)
   return "Waiting";
 }
 
+std::string priorityRuleName (PriorityRule r)
+{
+  for (auto const& ri : kRules) if (ri.rule == r) return ri.name;
+  return "Snr";
+}
+
+std::string priorityRuleLabel (PriorityRule r)
+{
+  for (auto const& ri : kRules) if (ri.rule == r) return ri.label;
+  return "";
+}
+
+bool priorityRuleFromName (std::string const& name, PriorityRule& out)
+{
+  std::string const n = toUpper (trimCopy (name));
+  for (auto const& ri : kRules)
+    {
+      if (toUpper (ri.name) == n) { out = ri.rule; return true; }
+    }
+  return false;
+}
+
+std::vector<PriorityRule> allPriorityRules ()
+{
+  std::vector<PriorityRule> out;
+  for (auto const& ri : kRules) out.push_back (ri.rule);
+  return out;
+}
+
 PriorityConfig PriorityConfig::defaults ()
 {
   PriorityConfig cfg;
   cfg.alwaysPrioritizeNeededDxcc = true;
-  cfg.rules = {
-    {PriorityRule::NeededDxcc, true},
-    {PriorityRule::NeededDxccOnBand, true},
-    {PriorityRule::NewCall, true},
-    {PriorityRule::Distance, true},
-    {PriorityRule::Snr, true},
-  };
+  for (auto const& ri : kRules) cfg.rules.push_back ({ri.rule, ri.defaultEnabled});
   return cfg;
+}
+
+bool PriorityConfig::isEnabled (PriorityRule r) const
+{
+  for (auto const& e : rules) if (e.rule == r) return e.enabled;
+  return false;
 }
 
 std::string PriorityConfig::serialize () const
@@ -143,14 +181,14 @@ std::string PriorityConfig::serialize () const
   for (size_t i = 0; i < rules.size (); ++i)
     {
       if (i > 0) oss << ',';
-      oss << ruleToName (rules[i].rule) << ':' << (rules[i].enabled ? '1' : '0');
+      oss << priorityRuleName (rules[i].rule) << ':' << (rules[i].enabled ? '1' : '0');
     }
   return oss.str ();
 }
 
 PriorityConfig PriorityConfig::deserialize (std::string const& s)
 {
-  if (s.empty ()) return defaults ();
+  if (trimCopy (s).empty ()) return defaults ();
   PriorityConfig cfg;
   cfg.alwaysPrioritizeNeededDxcc = true;
   std::istringstream iss (s);
@@ -159,15 +197,53 @@ PriorityConfig PriorityConfig::deserialize (std::string const& s)
     {
       auto pos = item.find (':');
       std::string name = (pos == std::string::npos) ? item : item.substr (0, pos);
-      bool enabled = (pos == std::string::npos) ? true : (item.substr (pos + 1) != "0");
+      std::string flag = (pos == std::string::npos) ? "1" : trimCopy (item.substr (pos + 1));
+      bool enabled = !(flag == "0" || toUpper (flag) == "FALSE" || toUpper (flag) == "OFF");
       PriorityRule rule;
-      if (nameToRule (name, rule))
-        {
-          cfg.rules.push_back ({rule, enabled});
-        }
+      if (!priorityRuleFromName (name, rule)) continue; // unknown names ignored
+      bool dup = false;
+      for (auto const& e : cfg.rules) if (e.rule == rule) { dup = true; break; }
+      if (!dup) cfg.rules.push_back ({rule, enabled});
     }
-  if (cfg.rules.empty ()) return defaults ();
+  // Append rules missing from an older string, with their defaults.
+  for (auto const& ri : kRules)
+    {
+      bool present = false;
+      for (auto const& e : cfg.rules) if (e.rule == ri.rule) { present = true; break; }
+      if (!present) cfg.rules.push_back ({ri.rule, ri.defaultEnabled});
+    }
   return cfg;
+}
+
+std::string serializeCallList (std::unordered_set<std::string> const& calls)
+{
+  std::vector<std::string> v (calls.begin (), calls.end ());
+  std::sort (v.begin (), v.end ());
+  std::string out;
+  for (auto const& c : v)
+    {
+      if (!out.empty ()) out += ',';
+      out += c;
+    }
+  return out;
+}
+
+std::unordered_set<std::string> deserializeCallList (std::string const& s)
+{
+  std::unordered_set<std::string> out;
+  std::string cur;
+  auto flush = [&] () {
+    std::string t = toUpper (trimCopy (cur));
+    if (!t.empty ()) out.insert (t);
+    cur.clear ();
+  };
+  for (char ch : s)
+    {
+      if (ch == ',' || ch == ';' || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t') flush ();
+      else cur += ch;
+    }
+  flush ();
+  return out;
 }
 
 std::string CompletedQso::dedupeKey () const
@@ -412,17 +488,100 @@ bool MultiQsoSequencer::isCallActive (std::string const& call) const
   return false;
 }
 
+namespace {
+
+bool isPotaSotaTarget (std::string const& t)
+{
+  return t == "POTA" || t == "SOTA" || t == "WWFF" || t == "IOTA" || t == "TEST"
+      || t == "FD" || t == "WW" || t == "QRP" || t == "COTA" || t == "BOTA"
+      || t == "VOTA" || t == "SKCC";
+}
+
+} // namespace
+
+std::vector<int64_t> MultiQsoSequencer::rankKeys (DecodedInput const& c, size_t order) const
+{
+  // One key per active criterion, most significant first. Compared
+  // lexicographically, so any number of rules can be ordered without
+  // running out of bits in a packed score.
+  std::vector<int64_t> keys;
+  keys.reserve (priority_.rules.size () + 2);
+  if (priority_.alwaysPrioritizeNeededDxcc)
+    {
+      keys.push_back (c.neededDxcc ? 1 : 0);
+    }
+
+  bool firstCome = true;
+  std::string const from = stripBrackets (c.fromCall);
+  for (auto const& entry : priority_.rules)
+    {
+      if (entry.rule == PriorityRule::FirstComeTiebreak)
+        {
+          firstCome = entry.enabled;
+          continue;
+        }
+      if (!entry.enabled) continue;
+      int64_t val = 0;
+      switch (entry.rule)
+        {
+        case PriorityRule::NeededDxcc:        val = c.neededDxcc ? 1 : 0; break;
+        case PriorityRule::NeededDxccOnBand:  val = c.neededDxccOnBand ? 1 : 0; break;
+        case PriorityRule::NewCall:           val = c.newCall ? 1 : 0; break;
+        case PriorityRule::Distance:
+          // 0..25000 km in 25 km steps -> 0..1000
+          val = static_cast<int64_t> (std::max (0.0, std::min (25000.0, c.distanceKm)) / 25.0);
+          break;
+        case PriorityRule::Snr:
+          val = std::max (-50, std::min (50, c.snr)) + 50;
+          break;
+        case PriorityRule::NeededCqZone:      val = c.neededCqZone ? 1 : 0; break;
+        case PriorityRule::NeededItuZone:     val = c.neededItuZone ? 1 : 0; break;
+        case PriorityRule::NeededGrid:        val = c.neededGrid ? 1 : 0; break;
+        case PriorityRule::NeededPrefix:      val = c.neededPrefix ? 1 : 0; break;
+        case PriorityRule::NeededContinent:   val = c.neededContinent ? 1 : 0; break;
+        case PriorityRule::NeededState:       val = c.neededState ? 1 : 0; break;
+        case PriorityRule::LotwUser:          val = c.lotwUser ? 1 : 0; break;
+        case PriorityRule::SteadySnr:
+          {
+            auto it = lastSnr_.find (from);
+            // Steady = heard in an earlier period and within 3 dB of that report.
+            val = (it != lastSnr_.end () && std::abs (it->second - c.snr) <= 3) ? 1 : 0;
+          }
+          break;
+        case PriorityRule::PreferCallersToMe:
+          val = (c.addressedToMe || stripBrackets (c.toCall) == myCall_) ? 1 : 0;
+          break;
+        case PriorityRule::AvoidPileups:
+          // Fewer other callers of the same station is better.
+          val = -static_cast<int64_t> (std::max (0, std::min (100, c.pileupCount)));
+          break;
+        case PriorityRule::PotaSota:
+          val = isPotaSotaTarget (toUpper (c.directedTarget)) ? 1 : 0;
+          break;
+        case PriorityRule::Favorites:
+          val = priority_.favorites.count (from) ? 1 : 0;
+          break;
+        case PriorityRule::FirstComeTiebreak:
+          break;
+        }
+      keys.push_back (val);
+    }
+
+  // Final tiebreak: decode order within the period (first decoded wins when
+  // enabled; otherwise later decodes win).
+  keys.push_back (firstCome ? -static_cast<int64_t> (order) : static_cast<int64_t> (order));
+  return keys;
+}
+
 int64_t MultiQsoSequencer::scoreCandidate (DecodedInput const& c) const
 {
-  // Pack priority rules into a deterministic 64-bit score (higher = better).
-  // Top bit band: "Always prioritize needed DXCC" override.
+  // Legacy packed score kept for the timing benchmark and diagnostics.
+  // Ranking itself uses rankKeys () so it is not limited by 64 bits.
   int64_t score = 0;
   if (priority_.alwaysPrioritizeNeededDxcc && c.neededDxcc)
     {
       score += (int64_t{1} << 56);
     }
-
-  // Up to 5 rules in user order; each gets a disjoint bit-shift weight.
   int shift = 46;
   for (auto const& entry : priority_.rules)
     {
@@ -430,31 +589,33 @@ int64_t MultiQsoSequencer::scoreCandidate (DecodedInput const& c) const
       int64_t val = 0;
       switch (entry.rule)
         {
-        case PriorityRule::NeededDxcc:
-          val = c.neededDxcc ? 1 : 0;
-          break;
-        case PriorityRule::NeededDxccOnBand:
-          val = c.neededDxccOnBand ? 1 : 0;
-          break;
-        case PriorityRule::NewCall:
-          val = c.newCall ? 1 : 0;
-          break;
+        case PriorityRule::NeededDxcc:        val = c.neededDxcc ? 1 : 0; break;
+        case PriorityRule::NeededDxccOnBand:  val = c.neededDxccOnBand ? 1 : 0; break;
+        case PriorityRule::NewCall:           val = c.newCall ? 1 : 0; break;
         case PriorityRule::Distance:
-          // Clamp distance to 0..25000 km (fits in 15 bits, scaled to 0..1023)
           val = static_cast<int64_t> (std::max (0.0, std::min (25000.0, c.distanceKm)) / 25.0);
           break;
         case PriorityRule::Snr:
-          // Map SNR -50..+50 to 0..100
           val = std::max (-50, std::min (50, c.snr)) + 50;
           break;
+        case PriorityRule::NeededCqZone:      val = c.neededCqZone ? 1 : 0; break;
+        case PriorityRule::NeededItuZone:     val = c.neededItuZone ? 1 : 0; break;
+        case PriorityRule::NeededGrid:        val = c.neededGrid ? 1 : 0; break;
+        case PriorityRule::NeededPrefix:      val = c.neededPrefix ? 1 : 0; break;
+        case PriorityRule::NeededContinent:   val = c.neededContinent ? 1 : 0; break;
+        case PriorityRule::NeededState:       val = c.neededState ? 1 : 0; break;
+        case PriorityRule::LotwUser:          val = c.lotwUser ? 1 : 0; break;
+        case PriorityRule::PreferCallersToMe: val = c.addressedToMe ? 1 : 0; break;
+        case PriorityRule::PotaSota:          val = isPotaSotaTarget (toUpper (c.directedTarget)) ? 1 : 0; break;
+        case PriorityRule::Favorites:         val = priority_.favorites.count (stripBrackets (c.fromCall)) ? 1 : 0; break;
+        default: break;
         }
       if (shift >= 0)
         {
-          score += (val << shift);
+          score += ((val & 0x7ff) << shift);
           shift -= 11;
         }
     }
-
   return score;
 }
 
@@ -623,6 +784,15 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.timeOffUtcSec = nowUtcSec;
               result.completed.push_back (q);
               sessionWorked_.insert (makeWorkedKey (s.call, band, mode));
+              SequencerEventInfo ev;
+              ev.type = "complete";
+              ev.slot = i;
+              ev.call = s.call;
+              ev.reason = "QSO completed";
+              ev.message = s.nextTxMessage;
+              ev.retries = s.tries;
+              ev.txParity = s.txParity;
+              emitEvent (ev);
             }
           break;
         }
@@ -638,6 +808,16 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       if (s.tries >= maxTries_)
         {
           result.droppedCalls.push_back (s.call);
+          {
+            SequencerEventInfo ev;
+            ev.type = "abandon";
+            ev.slot = i;
+            ev.call = s.call;
+            ev.reason = "no reply after " + std::to_string (maxTries_) + " tries";
+            ev.retries = s.tries;
+            ev.txParity = s.txParity;
+            emitEvent (ev);
+          }
           int idx = s.index;
           s = QsoSlot {};
           s.index = idx;
@@ -645,6 +825,15 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       else
         {
           s.tries += 1;
+          SequencerEventInfo ev;
+          ev.type = "retry";
+          ev.slot = i;
+          ev.call = s.call;
+          ev.reason = "try " + std::to_string (s.tries) + "/" + std::to_string (maxTries_);
+          ev.message = s.nextTxMessage;
+          ev.retries = s.tries;
+          ev.txParity = s.txParity;
+          emitEvent (ev);
         }
     }
 
@@ -664,6 +853,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   struct ScoredCandidate {
     DecodedInput const * input;
     int64_t score;
+    std::vector<int64_t> keys;
     size_t order;
   };
   std::vector<ScoredCandidate> candidates;
@@ -678,6 +868,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       if (d.dupeOnBandMode) continue;
       if (isCallActive (from)) continue;
       if (sessionWorked_.count (makeWorkedKey (from, band, mode)) > 0) continue;
+      if (priority_.blocklist.count (from) > 0) continue;
       if (!seenInPeriod.insert (from).second) continue;
 
       if (mode_ == SequencerMode::Run)
@@ -695,12 +886,12 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
             continue;
         }
 
-      candidates.push_back ({&d, scoreCandidate (d), idx});
+      candidates.push_back ({&d, scoreCandidate (d), rankKeys (d, idx), idx});
     }
 
   std::stable_sort (candidates.begin (), candidates.end (),
                     [] (ScoredCandidate const& a, ScoredCandidate const& b) {
-                      if (a.score != b.score) return a.score > b.score;
+                      if (a.keys != b.keys) return a.keys > b.keys;
                       return a.order < b.order;
                     });
 
@@ -712,6 +903,18 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       if (s.isEmpty ())
         {
           fillSlot (s, *candidates[candIdx].input, txParity, nowUtcSec);
+          {
+            SequencerEventInfo ev;
+            ev.type = "pick";
+            ev.slot = s.index;
+            ev.call = s.call;
+            ev.score = static_cast<double> (candidates[candIdx].score);
+            ev.reason = (mode_ == SequencerMode::Hunt) ? "hunt: CQ picked by priority" : "run: caller picked by priority";
+            ev.message = s.nextTxMessage;
+            ev.retries = s.tries;
+            ev.txParity = txParity;
+            emitEvent (ev);
+          }
           ++candIdx;
         }
     }
@@ -724,8 +927,21 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           if (!c.neededDxcc) continue;
           int bumpIdx = findBumpableSlot ();
           if (bumpIdx < 0) break;
-          result.bumpedCalls.push_back (slots_[static_cast<size_t> (bumpIdx)].call);
+          std::string const bumped = slots_[static_cast<size_t> (bumpIdx)].call;
+          result.bumpedCalls.push_back (bumped);
           fillSlot (slots_[static_cast<size_t> (bumpIdx)], c, txParity, nowUtcSec);
+          {
+            SequencerEventInfo ev;
+            ev.type = "bump";
+            ev.slot = bumpIdx;
+            ev.call = slots_[static_cast<size_t> (bumpIdx)].call;
+            ev.score = static_cast<double> (candidates[candIdx].score);
+            ev.reason = "needed DXCC replaced " + bumped;
+            ev.message = slots_[static_cast<size_t> (bumpIdx)].nextTxMessage;
+            ev.retries = slots_[static_cast<size_t> (bumpIdx)].tries;
+            ev.txParity = txParity;
+            emitEvent (ev);
+          }
         }
     }
 
@@ -742,6 +958,12 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         {
           result.cqMessage = "CQ " + myCall_ + (myGrid_.empty () ? "" : (" " + myGrid_));
         }
+    }
+
+  for (auto const& d : decodes)
+    {
+      std::string const from = stripBrackets (d.fromCall);
+      if (!from.empty ()) lastSnr_[from] = d.snr;
     }
 
   result.qsoSlots = slots_;

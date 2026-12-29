@@ -7,6 +7,8 @@
 #define OMNIJT_MULTI_QSO_SEQUENCER_HPP_
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -35,7 +37,28 @@ enum class PriorityRule {
   NewCall,
   Distance,
   Snr,
+  // alpha3 additions (appended after the alpha2 rules)
+  NeededCqZone,
+  NeededItuZone,
+  NeededGrid,
+  NeededPrefix,
+  NeededContinent,
+  NeededState,
+  LotwUser,
+  SteadySnr,
+  PreferCallersToMe,
+  AvoidPileups,
+  PotaSota,
+  Favorites,
+  FirstComeTiebreak,
 };
+
+// Stable ini/UI name for a rule, e.g. "NeededDxcc".
+std::string priorityRuleName (PriorityRule r);
+// Human label for the settings list.
+std::string priorityRuleLabel (PriorityRule r);
+bool priorityRuleFromName (std::string const& name, PriorityRule& out);
+std::vector<PriorityRule> allPriorityRules ();
 
 struct PriorityRuleEntry {
   PriorityRule rule;
@@ -47,10 +70,24 @@ struct PriorityConfig {
   bool alwaysPrioritizeNeededDxcc = true;
   std::vector<PriorityRuleEntry> rules;
 
+  // Upper-case callsigns. Favorites feed the Favorites rule; blocklisted
+  // calls are never picked as new candidates.
+  std::unordered_set<std::string> favorites;
+  std::unordered_set<std::string> blocklist;
+
   static PriorityConfig defaults ();
+  // "Name:1,Name:0,..." in priority order (alpha2 format, extended names).
   std::string serialize () const;
+  // Backward compatible: unknown names and duplicates are ignored; known rules
+  // missing from the string are appended with their default enabled state.
   static PriorityConfig deserialize (std::string const& s);
+
+  bool isEnabled (PriorityRule r) const;
 };
+
+// Comma/space separated callsign list <-> set (ini storage).
+std::string serializeCallList (std::unordered_set<std::string> const& calls);
+std::unordered_set<std::string> deserializeCallList (std::string const& s);
 
 enum class MessageKind {
   Unknown,
@@ -84,6 +121,20 @@ struct DecodedInput {
   bool neededDxccOnBand = false;
   bool newCall = false;
   bool dupeOnBandMode = false;
+
+  // alpha3 enrichment (filled by the Qt layer from LogBook / cty.dat /
+  // LotW users / USState.db). "needed" flags are false when unknown.
+  bool neededCqZone = false;
+  bool neededItuZone = false;
+  bool neededGrid = false;       // grid known and not worked before
+  bool neededPrefix = false;     // DXCC primary prefix not worked before
+  bool neededContinent = false;
+  bool neededState = false;      // US stations only
+  bool lotwUser = false;
+  std::string prefix;            // cty.dat primary prefix
+  std::string state;             // US state, if known
+  bool addressedToMe = false;    // original decode was addressed to myCall
+  int pileupCount = 0;           // other stations calling the same CQ station
 };
 
 struct QsoSlot {
@@ -145,6 +196,20 @@ bool isDirectedCqAllowed (std::string const& directedTarget,
                           std::string const& myCountry,
                           std::string const& callerContinent);
 
+// Event reported by the sequencer through an optional callback so the
+// sequencer itself stays free of Qt and of the diagnostics layer.
+struct SequencerEventInfo {
+  std::string type;     // "pick", "retry", "bump", "complete", "abandon"
+  int slot = -1;
+  std::string call;
+  double score = 0.0;
+  std::string reason;
+  std::string message;  // would-be TX message
+  int retries = 0;      // tries so far
+  int txParity = 0;
+};
+using SequencerEventCallback = std::function<void (SequencerEventInfo const&)>;
+
 // Format signed 2-digit FT8 SNR report, e.g. -12 -> "-12", 3 -> "+03".
 std::string formatSnrReport (int snr);
 
@@ -167,6 +232,10 @@ public:
   SequencerMode mode () const { return mode_; }
 
   void setPriorityConfig (PriorityConfig const& cfg) { priority_ = cfg; }
+  void setEventCallback (SequencerEventCallback cb) { eventCb_ = std::move (cb); }
+
+  // Lexicographic rank keys, most significant first. Exposed for tests.
+  std::vector<int64_t> rankKeys (DecodedInput const& c, size_t order = 0) const;
   PriorityConfig const& priorityConfig () const { return priority_; }
 
   void reset ();
@@ -200,6 +269,10 @@ private:
 
   std::vector<QsoSlot> slots_;
   std::unordered_set<std::string> sessionWorked_; // key: CALL|BAND|MODE
+  std::map<std::string, int> lastSnr_;            // call -> SNR in an earlier period
+  SequencerEventCallback eventCb_;
+
+  void emitEvent (SequencerEventInfo const& ev) const { if (eventCb_) eventCb_ (ev); }
 
   static std::string upperTrim (std::string const& s);
   static std::string stripBrackets (std::string const& s);

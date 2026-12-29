@@ -1,0 +1,89 @@
+// JTverse, GPL-3, derived from WSJT-X/WSJT-Z
+//
+// JtverseSettingsTab: the dedicated "JTverse" tab in Settings.
+// Holds every JTverse-specific setting: multi-QSO, priorities, log handoff,
+// diagnostics, and the (disabled) TX note. The tab edits a copy; the owner
+// (MainWindow) loads it before the dialog opens and applies it on OK.
+
+#ifndef OMNIJT_JTVERSE_SETTINGS_TAB_HPP_
+#define OMNIJT_JTVERSE_SETTINGS_TAB_HPP_
+
+#include <QWidget>
+#include <QString>
+
+#include "omnijt/MultiQsoSequencer.hpp"
+#include "omnijt/Diag.hpp"
+
+class QComboBox;
+class QCheckBox;
+class QListWidget;
+class QListWidgetItem;
+class QPlainTextEdit;
+class QSpinBox;
+class QLabel;
+class QPushButton;
+
+namespace omnijt
+{
+  struct JtverseSettingsValues
+  {
+    int maxQsos {1};
+    bool simulate {false};
+    bool simSendUdpLog {false};
+    PriorityConfig priority {PriorityConfig::defaults ()};
+    DiagConfig diag;
+  };
+
+  class JtverseSettingsTab final
+    : public QWidget
+  {
+    Q_OBJECT
+
+  public:
+    explicit JtverseSettingsTab (QWidget * parent = nullptr);
+
+    void setValues (JtverseSettingsValues const& v);
+    JtverseSettingsValues values () const;
+
+    // Log reminder status line, e.g. "Log: 17,696 QSOs, last updated ...".
+    void setLogStatus (QString const& text);
+    // NeededState needs USState.db; when missing the row is disabled.
+    void setStateDataAvailable (bool available);
+    void setDiagnosticsFolder (QString const& dir);
+
+    Q_SIGNAL void openDiagnosticsFolderRequested ();
+
+  private:
+    void buildRuleList (PriorityConfig const& cfg);
+    void moveSelectedRule (int delta);
+    void updateRuleButtons ();
+    QListWidgetItem * addRuleItem (PriorityRuleEntry const& e);
+
+    QComboBox * m_maxQsos {nullptr};
+    QCheckBox * m_simulate {nullptr};
+    QCheckBox * m_simUdp {nullptr};
+
+    QCheckBox * m_alwaysDxcc {nullptr};
+    QListWidget * m_rules {nullptr};
+    QPushButton * m_up {nullptr};
+    QPushButton * m_down {nullptr};
+    QPushButton * m_defaults {nullptr};
+    QPlainTextEdit * m_favorites {nullptr};
+    QPlainTextEdit * m_blocklist {nullptr};
+    bool m_stateDataAvailable {true};
+
+    QLabel * m_logStatus {nullptr};
+
+    QCheckBox * m_diagEnabled {nullptr};
+    QCheckBox * m_diagTxWav {nullptr};
+    QCheckBox * m_diagRxWav {nullptr};
+    QCheckBox * m_diagEvents {nullptr};
+    QCheckBox * m_diagRates {nullptr};
+    QCheckBox * m_diagHealth {nullptr};
+    QSpinBox * m_diagMaxAge {nullptr};
+    QSpinBox * m_diagMaxSize {nullptr};
+    QLabel * m_diagFolder {nullptr};
+  };
+}
+
+#endif

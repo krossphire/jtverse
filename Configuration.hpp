@@ -77,6 +77,7 @@ public:
   ~Configuration ();
 
   void select_tab (int);
+  QWidget * dialog_widget () const;   // JTverse: the Settings dialog, so the JTverse tab can be added
   int exec ();
   bool is_active () const;
 
