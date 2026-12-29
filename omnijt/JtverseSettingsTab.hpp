@@ -39,6 +39,8 @@ namespace omnijt
     // alpha6: NOT persisted; always OFF at launch
     bool dummyLoadTestMode {false};
     bool clipFallbackActive {false};
+    // alpha7: NOT persisted; bench stream-count selector 1..3
+    int benchStreamSelector {1};
   };
 
   class JtverseSettingsTab final
@@ -57,6 +59,7 @@ namespace omnijt
     // NeededState needs USState.db; when missing the row is disabled.
     void setStateDataAvailable (bool available);
     void setDiagnosticsFolder (QString const& dir);
+    void updateBenchControls ();
 
     Q_SIGNAL void openDiagnosticsFolderRequested ();
 
@@ -97,6 +100,8 @@ namespace omnijt
 
     QCheckBox * m_dummyLoadTx {nullptr};
     QLabel * m_txStatusNote {nullptr};
+    QSpinBox * m_benchStreams {nullptr};
+    QLabel * m_benchNote {nullptr};
     bool m_clipFallbackActive {false};
   };
 }

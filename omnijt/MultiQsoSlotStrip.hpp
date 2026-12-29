@@ -23,6 +23,7 @@ class QDragEnterEvent;
 class QDragMoveEvent;
 class QEvent;
 class QDropEvent;
+class QPushButton;
 
 namespace omnijt {
 
@@ -58,6 +59,10 @@ public:
   // alpha6: persistent red dummy-load marker and read-only TX readout.
   void setDummyLoadTestMode (bool on);
   void setTxReadout (int streams, double perStreamRelDb, double peakDbfs, bool valid);
+  // alpha7: bench readout (selector, effective streams, bench attenuation).
+  void setBenchReadout (int selector, double benchAttenDb);
+  void setTwoToneActive (bool on);
+  QPushButton * twoToneButton () const { return twoToneButton_; }
 
   // Test/screenshot helper: stop timers so a flash stays visible.
   void freezeTimersForShot ();
@@ -67,6 +72,7 @@ Q_SIGNALS:
   void pauseSlotRequested (int slot);
   void decodeDroppedOnSlot (int slot, QString const& decodeLine);
   void recentChipActivated (QString const& call);
+  void twoToneRequested (bool start);
 
 protected:
   bool eventFilter (QObject * watched, QEvent * event) override;
@@ -96,6 +102,12 @@ private:
 
   QFrame * headerBox_ = nullptr;
   QLabel * dummyLoadBanner_ = nullptr;
+  QWidget * bigBannerRow_ = nullptr;
+  QLabel * bigBanner_ = nullptr;
+  QPushButton * twoToneButton_ = nullptr;
+  int benchSelector_ = 1;
+  double benchAttenDb_ = 0.0;
+  bool twoToneActive_ = false;
   QLabel * headerLabel_ = nullptr;
   QLabel * statusLabel_ = nullptr;
   QLabel * txReadoutLabel_ = nullptr;

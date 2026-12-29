@@ -46,6 +46,7 @@
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/LogQueue.hpp"
 #include "omnijt/MultiStreamTx.hpp"
+#include "omnijt/DummyLoadBench.hpp"
 #include "omnijt/Diag.hpp"
 #include <QElapsedTimer>
 #include "omnijt/MultiQsoSlotStrip.hpp"
@@ -1180,6 +1181,22 @@ private:
   void notifyTxBlockedByGate (omnijt::TxGateDecision decision);
   double m_multiStreamTargetPeakDbfs {-1.0};
   omnijt::TxGateState m_txGate; // dummyLoadTestMode is NEVER persisted; OFF at every launch
+  // alpha7 dummy-load bench extras
+  omnijt::BenchPowerState m_benchPower;   // never persisted
+  int m_benchStreamSelector {1};          // never persisted
+  QString m_benchLastBand;
+  bool m_benchBandSeen {false};
+  bool m_twoToneActive {false};
+  bool m_benchApplyingSlider {false};
+  void setDummyLoadMode (bool on, QString const& offReason);
+  void benchCheckBandChange (QString const& band);
+  void refreshBenchUi ();
+  void onTwoToneRequested (bool start);
+  void stopTwoTone (QString const& why);
+  void writeDummyLoadLog (omnijt::DummyLoadLogRow row);
+  QString saveDummyLoadWav (std::vector<int16_t> const& pcm, int sampleRate, int streams, bool twoTone);
+  bool dummyLoadPathActive () const;
+  int dummyLoadStreamCap (int activeSlots) const;
   std::vector<std::string> m_pendingMultiStreamTxMsgs;
   bool m_useMultiStreamSentinelThisPeriod {false};
   qint64 m_lastTxBlockedAlertBucket {-1};

@@ -1,4 +1,5 @@
 #include "Modulator.hpp"
+#include "omnijt/DummyLoadBench.hpp"
 #include <limits>
 #include <qmath.h>
 #include <QDateTime>
@@ -321,7 +322,16 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
           sample=qRound(m_amp*qSin(m_phi));
 
 //Here's where we transmit from a precomputed wave[] array:
-          if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
+          // alpha7: dummy-load two-tone bench signal, played through the Tune path.
+          if(m_tuning and omnijt::twoTonePlaybackActive ()) {
+            int const loopLen = omnijt::twoToneLoopSamples ();
+            constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
+            qint64 const idx = (loopLen > 0 && m_ic >= 0) ? (m_ic % loopLen) : -1;
+            float const wf = (idx >= 0 && idx < kFoxWaveLen) ? foxcom_.wave[idx] : 0.0f;
+            uint64_t ds = static_cast<uint64_t> (m_ditherState);
+            sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
+            m_ditherState = static_cast<quint64> (ds);
+          } else if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
             m_amp=32767.0;
             if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
               constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));

@@ -10,9 +10,11 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QPushButton>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QTimer>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <cmath>
 
@@ -104,6 +106,32 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   nextLabel_->setWordWrap (true);
   nl->addWidget (nextLabel_);
   root->addWidget (nextFrame_);
+
+  // alpha7: big DUMMY-LOAD MODE banner across the top of the strip.
+  bigBannerRow_ = new QWidget (this);
+  auto * br = new QHBoxLayout (bigBannerRow_);
+  br->setContentsMargins (0, 0, 0, 0);
+  br->setSpacing (6);
+  bigBanner_ = new QLabel (QStringLiteral ("DUMMY-LOAD MODE  \u2014  bench test only, not for on-air use"), bigBannerRow_);
+  bigBanner_->setAlignment (Qt::AlignCenter);
+  bigBanner_->setStyleSheet (QStringLiteral (
+    "QLabel { background-color: #b71c1c; color: #ffffff; font-weight: bold; "
+    "font-size: 16px; padding: 5px 8px; border: 2px solid #7f0000; border-radius: 3px; }"));
+  bigBanner_->setToolTip (tr ("Dummy-load test mode is on. Transmit only into a dummy load. "
+                              "Turns off by itself on a band change, on restart, or after a digital clip."));
+  br->addWidget (bigBanner_, 1);
+  twoToneButton_ = new QPushButton (QStringLiteral ("Two-tone (bench)"), bigBannerRow_);
+  twoToneButton_->setCheckable (true);
+  twoToneButton_->setToolTip (tr ("Sends two equal tones at 1500 and 1560 Hz at the same peak level as the "
+                                  "multi-stream sum, through the Tune path. Click to start, click again or press "
+                                  "Halt Tx to stop. Only available in dummy-load mode."));
+  twoToneButton_->setStyleSheet (QStringLiteral (
+    "QPushButton { font-weight: bold; padding: 4px 10px; } "
+    "QPushButton:checked { background-color: #b71c1c; color: white; }"));
+  connect (twoToneButton_, &QPushButton::clicked, this, [this] (bool checked) { Q_EMIT twoToneRequested (checked); });
+  br->addWidget (twoToneButton_);
+  bigBannerRow_->setVisible (false);
+  outer->addWidget (bigBannerRow_);
 
   outer->addWidget (topRow_);
 
@@ -236,6 +264,7 @@ void MultiQsoSlotStrip::refreshVisibility ()
 {
   bool const multi = slotCount_ > 1 || dummyLoadTestMode_;
   topRow_->setVisible (multi);
+  if (bigBannerRow_) bigBannerRow_->setVisible (dummyLoadTestMode_);
   recentRow_->setVisible (recentShow_);
   setVisible (multi || recentShow_);
 }
@@ -246,6 +275,24 @@ void MultiQsoSlotStrip::setDummyLoadTestMode (bool on)
   if (dummyLoadBanner_) dummyLoadBanner_->setVisible (on);
   refreshHeader ();
   refreshVisibility ();
+}
+
+void MultiQsoSlotStrip::setBenchReadout (int selector, double benchAttenDb)
+{
+  benchSelector_ = selector;
+  benchAttenDb_ = benchAttenDb;
+  refreshHeader ();
+}
+
+void MultiQsoSlotStrip::setTwoToneActive (bool on)
+{
+  twoToneActive_ = on;
+  if (twoToneButton_)
+    {
+      QSignalBlocker b (twoToneButton_);
+      twoToneButton_->setChecked (on);
+    }
+  refreshHeader ();
 }
 
 void MultiQsoSlotStrip::setTxReadout (int streams, double perStreamRelDb, double peakDbfs, bool valid)
@@ -301,6 +348,17 @@ void MultiQsoSlotStrip::refreshHeader ()
       else
         {
           txReadoutLabel_->setVisible (false);
+        }
+      if (dummyLoadTestMode_)
+        {
+          QString t = txReadoutValid_
+            ? QStringLiteral ("TX: %1 str | %2 dB/str | Peak %3 dBFS")
+                .arg (txReadoutStreams_).arg (txReadoutRelDb_, 0, 'f', 2).arg (txReadoutPeakDbfs_, 0, 'f', 1)
+            : QStringLiteral ("TX: --");
+          t += QStringLiteral ("\nSel %1 | Bench -%2 dB").arg (benchSelector_).arg (benchAttenDb_, 0, 'f', 1);
+          if (twoToneActive_) t += QStringLiteral ("\nTWO-TONE");
+          txReadoutLabel_->setText (t);
+          txReadoutLabel_->setVisible (true);
         }
     }
   refreshAlerts ();

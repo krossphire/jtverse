@@ -296,10 +296,36 @@ namespace omnijt
       "Bench-only dummy-load test mode. Unlocks 2\u20133 simultaneous TX streams (60 Hz FT8 / 100 Hz FT4 "
       "tight cluster, constant per-stream level, -1 dBFS headroom, forced TX WAV capture to diag\\, "
       "and automatic clip fallback to 1 stream for the rest of the session). Never saved; resets OFF at every launch.\n\n"
-      "Flex 8600 note: the 8600 has no ALC meter for DAX TX. The analog guards (SmartSDR TX Level meter, "
-      "PROC off, TX EQ flat/off, and PGXL drive/protection) are watched at the bench by the operator and "
-      "Flex Wrangler, not read by software in this build."));
+      "The 8600 has no ALC meter for DAX TX. At the bench, watch the SmartSDR TX Level meter (never pegging), "
+      "PROC off, TX EQ flat/off, and PGXL drive/protection.\n\n"
+      "Turns off by itself on a band change, on restart, or if a digital clip is detected."));
     txLay->addWidget (m_dummyLoadTx);
+
+    // alpha7 bench extras (only meaningful while dummy-load mode is on).
+    auto * benchRow = new QHBoxLayout ();
+    auto * benchLbl = new QLabel (tr ("Bench streams:"), tx);
+    m_benchStreams = new QSpinBox (tx);
+    m_benchStreams->setRange (1, 3);
+    m_benchStreams->setValue (1);
+    QString const benchTip = tr (
+      "How many streams the dummy-load test may send at once: 1, 2 or 3. "
+      "The actual count is the smallest of this, Max QSOs, and the slots that have something to send. "
+      "Set 1 for the single-stream baseline; it goes through the same multi-stream path. "
+      "Only used while dummy-load test mode is on. Not saved.");
+    benchLbl->setToolTip (benchTip);
+    m_benchStreams->setToolTip (benchTip);
+    benchRow->addWidget (benchLbl);
+    benchRow->addWidget (m_benchStreams);
+    benchRow->addStretch (1);
+    txLay->addLayout (benchRow);
+    m_benchNote = new QLabel (tr (
+      "Bench power: when dummy-load mode turns on, the Pwr slider drops 6 dB below your normal setting. "
+      "Move the Pwr slider to change bench power. Your normal setting comes back when the mode turns off, "
+      "and the bench value is never saved. The \"Two-tone (bench)\" button is on the slot strip."), tx);
+    m_benchNote->setWordWrap (true);
+    m_benchNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+    txLay->addWidget (m_benchNote);
+    connect (m_dummyLoadTx, &QCheckBox::toggled, this, [this] (bool) { updateBenchControls (); });
 
     m_txStatusNote = new QLabel (tr (
       "Not saved — resets to OFF at every launch. With Max QSOs = 1, single-stream TX operates like stock WSJT-Z. "
@@ -406,6 +432,7 @@ namespace omnijt
     m_diagMaxAge->setValue (qBound (1, v.diag.maxAgeDays, 365));
     m_diagMaxSize->setValue (qBound (10, v.diag.maxSizeMb, 102400));
     m_clipFallbackActive = v.clipFallbackActive;
+    if (m_benchStreams) m_benchStreams->setValue (qBound (1, v.benchStreamSelector, 3));
     if (m_dummyLoadTx)
       {
         if (m_clipFallbackActive)
@@ -434,6 +461,7 @@ namespace omnijt
               }
           }
       }
+    updateBenchControls ();
   }
 
   JtverseSettingsValues JtverseSettingsTab::values () const
@@ -466,7 +494,15 @@ namespace omnijt
     v.diag.maxSizeMb = m_diagMaxSize->value ();
     v.clipFallbackActive = m_clipFallbackActive;
     v.dummyLoadTestMode = (m_dummyLoadTx && !m_clipFallbackActive) ? m_dummyLoadTx->isChecked () : false;
+    v.benchStreamSelector = m_benchStreams ? m_benchStreams->value () : 1;
     return v;
+  }
+
+  void JtverseSettingsTab::updateBenchControls ()
+  {
+    if (!m_benchStreams) return;
+    bool const on = m_dummyLoadTx && m_dummyLoadTx->isChecked () && m_dummyLoadTx->isEnabled ();
+    m_benchStreams->setEnabled (on);
   }
 
   void JtverseSettingsTab::setLogStatus (QString const& text)

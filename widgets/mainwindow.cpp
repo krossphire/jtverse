@@ -1688,7 +1688,7 @@ void MainWindow::writeSettings()
 // m_settings->setValue("ShMsgs",m_bShMsgs);
   m_settings->setValue("SWL",ui->cbSWL->isChecked());
   m_settings->setValue ("DialFreq", QVariant::fromValue(m_lastMonitoredFrequency));
-  m_settings->setValue("OutAttenuation", ui->outAttenuation->value ());
+  m_settings->setValue("OutAttenuation", m_benchPower.persistableUnits (ui->outAttenuation->value ()));
   m_settings->setValue("NoSuffix",m_noSuffix);
   m_settings->setValue("GUItab",ui->tabWidget->currentIndex());
   m_settings->setValue("OutBufSize",outBufSize);
@@ -6929,7 +6929,8 @@ void MainWindow::guiUpdate()
                   m_btxok = false;
                   allowPtt = false;
                 }
-              else if (gate == omnijt::TxGateDecision::AllowMultiStream
+              else if ((gate == omnijt::TxGateDecision::AllowMultiStream
+                        || (dummyLoadPathActive () && gate == omnijt::TxGateDecision::StockSingleStream))
                        && (m_mode == "FT8" || m_mode == "FT4"))
                 {
                   if (m_tci_audio)
@@ -7044,8 +7045,9 @@ void MainWindow::guiUpdate()
         }
 
         if(m_mode=="FT8") {
-          if(m_useMultiStreamSentinelThisPeriod
-             && m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream) {
+          if(m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+             && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
+                 || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
             itone[0] = 0; // Precomputed MultiStreamTx waveform is already in foxcom_.wave
           } else if(SpecOp::FOX==m_specOp and ui->tabWidget->currentIndex()==1) {
             foxTxSequencer();
@@ -7086,8 +7088,9 @@ void MainWindow::guiUpdate()
             }
           }
         }
-        if(m_mode=="FT4" and m_useMultiStreamSentinelThisPeriod
-           and m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream) {
+        if(m_mode=="FT4" and m_useMultiStreamSentinelThisPeriod and dummyLoadPathActive ()
+           and (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
+                || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
           itone[0] = 0; // Precomputed MultiStreamTx waveform is already in foxcom_.wave
         } else if(m_mode=="FT4" or m_mode=="FT2") {
           int ichk=0;
@@ -7414,6 +7417,7 @@ void MainWindow::guiUpdate()
 
     if(m_mode=="FST4") chk_FST4_freq_range();
     m_currentBand=m_config.bands()->find(m_freqNominal);
+    benchCheckBandChange (m_currentBand);
     // Z
     /*
     if( SpecOp::HOUND == m_specOp ) {
@@ -11005,6 +11009,12 @@ void MainWindow::on_bandComboBox_activated (int index)
 
 void MainWindow::band_changed (Frequency f)
 {
+  // alpha7: leaving dummy-load mode restores the normal Pwr value before the
+  // band-power memory below reads or writes the slider.
+  if (m_txGate.dummyLoadTestMode)
+    {
+      setDummyLoadMode (false, QStringLiteral ("band change"));
+    }
   // Don't allow a7 decodes during the first period because they can be leftovers from the previous band
   no_a7_decodes = true;
   QTimer::singleShot ((int(1500.0*m_TRperiod)), [=] {no_a7_decodes = false;});
@@ -11124,7 +11134,7 @@ void MainWindow::on_tuneButton_clicked (bool checked)
   if (lastChecked == checked) return;
   lastChecked = checked;
   if (checked && m_tune==false) { // we're starting tuning so remember Tx and change pwr to Tune value
-    if (m_config.pwrBandTuneMemory ()) {
+    if (m_config.pwrBandTuneMemory () && !m_benchPower.active) {
       auto const& curBand = ui->bandComboBox->currentText();
       m_pwrBandTxMemory[curBand] = ui->outAttenuation->value(); // remember our Tx pwr
       m_PwrBandSetOK = false;
@@ -11148,19 +11158,29 @@ void MainWindow::on_tuneButton_clicked (bool checked)
 
 void MainWindow::end_tuning ()
 {
+  // alpha7: any end-of-tune path (Tune button, Halt, timers) ends two-tone too.
+  bool const wasTwoTone = m_twoToneActive;
     // Z
     if (m_config.autoTune())
         stop_tuning();
     else
         on_stopTxButton_clicked ();
   // we're turning off so remember our Tune pwr setting and reset to Tx pwr
-  if (m_config.pwrBandTuneMemory() || m_config.pwrBandTxMemory()) {
+  if ((m_config.pwrBandTuneMemory() || m_config.pwrBandTxMemory()) && !m_benchPower.active) {
     auto const& curBand = ui->bandComboBox->currentText();
     m_pwrBandTuneMemory[curBand] = ui->outAttenuation->value(); // remember our Tune pwr
     m_PwrBandSetOK = false;
     ui->outAttenuation->setValue(m_pwrBandTxMemory[curBand].toInt()); // set to Tx pwr
     m_PwrBandSetOK = true;
   }
+  if (wasTwoTone)
+    {
+      // Clear the playback flag only after the modulator has been stopped.
+      m_twoToneActive = false;
+      omnijt::setTwoTonePlayback (false, 0);
+      jtverseAlert (0, QStringLiteral ("Two-tone: stopped"));
+      refreshBenchUi ();
+    }
 }
 
 void MainWindow::stop_tuning ()
@@ -11491,8 +11511,9 @@ void MainWindow::transmit (double snr)
     if(m_config.x2ToneSpacing()) toneSpacing=2*12000.0/1920.0;
     if(m_config.x4ToneSpacing()) toneSpacing=4*12000.0/1920.0;
     if(SpecOp::FOX==m_specOp and !m_tune) toneSpacing=-1;
-    if(!m_tune && m_useMultiStreamSentinelThisPeriod
-       && m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream) {
+    if(!m_tune && m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+       && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
+           || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
       toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel;
     }
     if(SpecOp::FOX==m_specOp and m_config.superFox() and !m_useMultiStreamSentinelThisPeriod) {
@@ -11523,8 +11544,9 @@ void MainWindow::transmit (double snr)
   if ((m_mode=="FT4" or m_mode=="FT2")) {
     m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
     toneSpacing=-2.0;                     //Transmit a pre-computed, filtered waveform.
-    if(!m_tune && m_mode=="FT4" && m_useMultiStreamSentinelThisPeriod
-       && m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream) {
+    if(!m_tune && m_mode=="FT4" && m_useMultiStreamSentinelThisPeriod && dummyLoadPathActive ()
+       && (m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::AllowMultiStream
+           || m_txGate.evaluate (m_multiQsoSequencer.maxQsos ()) == omnijt::TxGateDecision::StockSingleStream)) {
       toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel;
     }
     if (m_tci_audio) {
@@ -11731,6 +11753,24 @@ void MainWindow::on_outAttenuation_valueChanged (int a)
     QToolTip::showText (QCursor::pos (), tt_str, ui->outAttenuation);
   }
   QString curBand = ui->bandComboBox->currentText();
+  // alpha7: while dummy-load mode is on, the slider is bench power only. Never
+  // write it into the per-band TX/Tune memories, and track it as bench power.
+  if (m_benchPower.active)
+    {
+      m_benchPower.noteSliderChanged (a);
+      refreshBenchUi ();
+      if (m_tci_audio) Q_EMIT m_config.transceiver_txvolume (dBAttn);
+      else Q_EMIT outAttenuationChanged (dBAttn);
+      return;
+    }
+  m_benchPower.noteSliderChanged (a);
+  if (m_benchApplyingSlider)
+    {
+      // Programmatic restore/apply: do not touch per-band power memories.
+      if (m_tci_audio) Q_EMIT m_config.transceiver_txvolume (dBAttn);
+      else Q_EMIT outAttenuationChanged (dBAttn);
+      return;
+    }
   if (m_PwrBandSetOK && !m_tune && m_config.pwrBandTxMemory ()) {
     m_pwrBandTxMemory[curBand] = a; // remember our Tx pwr
   }
@@ -16585,6 +16625,8 @@ void MainWindow::setupMultiQsoUi ()
   ui->L_Buttons->addWidget (m_simMultiQsoCheck);
 
   m_multiQsoStrip = new omnijt::MultiQsoSlotStrip (this);
+  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::twoToneRequested, this,
+           [this] (bool start) { onTwoToneRequested (start); });
   m_multiQsoStrip->setUseMiles (m_config.miles ());
 #if OMNIJT_RX_ONLY
   m_multiQsoStrip->setSimulated (true);
@@ -16869,6 +16911,12 @@ void MainWindow::runMultiQsoPeriod ()
   if (txMsgs.empty () && !res.cqMessage.empty ())
     {
       txMsgs.push_back (res.cqMessage);
+    }
+  // alpha7: dummy-load stream selector caps the streams for this period.
+  if (dummyLoadPathActive ())
+    {
+      int const keep = dummyLoadStreamCap (static_cast<int> (txMsgs.size ()));
+      if (keep < static_cast<int> (txMsgs.size ())) txMsgs.resize (static_cast<std::size_t> (std::max (0, keep)));
     }
   m_pendingMultiStreamTxMsgs = txMsgs;
 
@@ -17204,6 +17252,7 @@ void MainWindow::loadJtverseSettingsTab ()
   v.recentCount = m_recentCount;
   v.dummyLoadTestMode = m_txGate.dummyLoadTestMode;
   v.clipFallbackActive = m_txGate.clipFallbackActive;
+  v.benchStreamSelector = m_benchStreamSelector;
 
   // Probe state data availability before building the rule list.
   jtverseStateForCall (QStringLiteral ("K5PO"));
@@ -17244,24 +17293,16 @@ void MainWindow::applyJtverseSettingsTab ()
   m_recentCount = qBound (3, v.recentCount, 6);
   applyAlpha4DisplaySettings ();
 
-  bool const wasDummy = m_txGate.dummyLoadTestMode;
-  if (!m_txGate.clipFallbackActive)
+  m_benchStreamSelector = omnijt::clampStreamSelector (v.benchStreamSelector);
+  bool const wantDummy = v.dummyLoadTestMode && !m_txGate.clipFallbackActive;
+  if (wantDummy != m_txGate.dummyLoadTestMode)
     {
-      m_txGate.dummyLoadTestMode = v.dummyLoadTestMode;
+      setDummyLoadMode (wantDummy, QStringLiteral ("switched off in Settings"));
     }
   else
     {
-      m_txGate.dummyLoadTestMode = false;
+      refreshBenchUi ();
     }
-  if (wasDummy && !m_txGate.dummyLoadTestMode && (m_tx_when_ready || m_transmitting))
-    {
-      m_tx_when_ready = false;
-      m_btxok = false;
-      m_useMultiStreamSentinelThisPeriod = false;
-      stopTx2 ();
-    }
-  updateJtverseWindowTitle ();
-  if (m_multiQsoStrip) m_multiQsoStrip->setDummyLoadTestMode (m_txGate.dummyLoadTestMode);
 
   if (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked () != v.simulate)
     {
@@ -17365,7 +17406,10 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
   if (bucket == m_lastTxPrepareFailBucket) return false;
 
   int const maxQsos = std::min (m_multiQsoSequencer.maxQsos (), omnijt::MultiStreamTx::kMaxStreams);
-  if (m_txGate.evaluate (maxQsos) != omnijt::TxGateDecision::AllowMultiStream)
+  // alpha7: in dummy-load mode the multi-stream path is used for any Max QSOs,
+  // so selector = 1 gives the single-stream baseline through the same path.
+  if (m_twoToneActive || m_tune || !dummyLoadPathActive ()
+      || (maxQsos > 1 && m_txGate.evaluate (maxQsos) != omnijt::TxGateDecision::AllowMultiStream))
     {
       m_lastTxPrepareFailBucket = bucket;
       return false;
@@ -17395,6 +17439,12 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
     {
       return false;
     }
+  // alpha7: stream-count selector. Keep the first min(selector, Max QSOs, active) messages.
+  {
+    int const keep = dummyLoadStreamCap (static_cast<int> (txMsgs.size ()));
+    if (keep < static_cast<int> (txMsgs.size ())) txMsgs.resize (static_cast<std::size_t> (std::max (0, keep)));
+    if (txMsgs.empty ()) return false;
+  }
 
   omnijt::TxMode const txMode = (m_mode == "FT4") ? omnijt::TxMode::FT4 : omnijt::TxMode::FT8;
   double const baseFreq = static_cast<double> (ui->TxFreqSpinBox->value () - m_XIT);
@@ -17417,10 +17467,25 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
   auto const txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
   QString const band = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
 
-  // Always save TX WAV to diag/ while dummy-load test mode is on, regardless of SaveTxWav toggle.
-  omnijt::Diag::instance ().recordTxWav (txRes, m_mode.toStdString (), band.toStdString (), false, true);
+  // alpha7: dummy-load WAV with tagged name (UTC, stream count, bench attenuation).
+  saveDummyLoadWav (txRes.wavePcm16, txRes.sampleRate, txRes.numStreams, false);
+  bool const bufOk = m_txGate.checkBufferAndLatchClip (txRes);
+  {
+    omnijt::DummyLoadLogRow row;
+    row.utcSec = QDateTime::currentSecsSinceEpoch ();
+    row.band = band.toStdString ();
+    row.dialHz = static_cast<int64_t> (m_freqNominal);
+    row.offsetsHz = txRes.freqsHz;
+    row.streams = txRes.numStreams;
+    row.kind = "fsk";
+    row.peakDbfs = txRes.peakDbfs;
+    row.perStreamDb = txRes.perStreamPowerRelSingleDb;
+    row.benchAttenDb = m_benchPower.benchAttenDb ();
+    row.clipResult = (txRes.clippedSamples > 0 || txRes.guardTripped) ? "clip" : (bufOk ? "ok" : "rejected");
+    writeDummyLoadLog (row);
+  }
 
-  if (!m_txGate.checkBufferAndLatchClip (txRes))
+  if (!bufOk)
     {
       // Clip or guard failure: latch 1-stream fallback for the rest of this session.
       m_useMultiStreamSentinelThisPeriod = false;
@@ -17428,12 +17493,12 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
         {
           m_maxQsosCombo->setCurrentIndex (0);
         }
-      updateJtverseWindowTitle ();
-      if (m_multiQsoStrip)
+      // alpha7: clip fallback turns dummy-load mode off and restores normal Pwr.
+      if (m_txGate.clipFallbackActive)
         {
-          m_multiQsoStrip->setDummyLoadTestMode (false);
-          m_multiQsoStrip->setTxReadout (0, 0.0, -120.0, false);
+          setDummyLoadMode (false, QStringLiteral ("digital clip"));
         }
+      if (m_multiQsoStrip) m_multiQsoStrip->setTxReadout (0, 0.0, -120.0, false);
       QString const clipMsg = QStringLiteral (
         "TX CLIP: %1 clipped samples (peak %2 dBFS) — dropped to 1 stream for session")
         .arg (txRes.clippedSamples)
@@ -17451,6 +17516,244 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
   if (m_multiQsoStrip)
     {
       m_multiQsoStrip->setTxReadout (txRes.numStreams, txRes.perStreamPowerRelSingleDb, txRes.peakDbfs, true);
+      refreshBenchUi ();
     }
   return true;
+}
+
+
+// ---------------------------------------------------------------------------
+// alpha7: dummy-load bench extras
+// ---------------------------------------------------------------------------
+
+bool MainWindow::dummyLoadPathActive () const
+{
+#if OMNIJT_RX_ONLY
+  return false;
+#else
+  return m_txGate.dummyLoadTestMode && !m_txGate.clipFallbackActive;
+#endif
+}
+
+int MainWindow::dummyLoadStreamCap (int activeSlots) const
+{
+  return omnijt::effectiveStreamCount (m_benchStreamSelector, m_multiQsoSequencer.maxQsos (), activeSlots);
+}
+
+void MainWindow::refreshBenchUi ()
+{
+  if (!m_multiQsoStrip) return;
+  m_multiQsoStrip->setDummyLoadTestMode (m_txGate.dummyLoadTestMode);
+  m_multiQsoStrip->setBenchReadout (m_benchStreamSelector, m_benchPower.benchAttenDb ());
+  m_multiQsoStrip->setTwoToneActive (m_twoToneActive);
+}
+
+void MainWindow::setDummyLoadMode (bool on, QString const& offReason)
+{
+#if OMNIJT_RX_ONLY
+  Q_UNUSED (on);
+  Q_UNUSED (offReason);
+  return;
+#else
+  if (on && m_txGate.clipFallbackActive) on = false;
+  bool const was = m_txGate.dummyLoadTestMode;
+  if (on == was && (on || !m_benchPower.active)) { refreshBenchUi (); return; }
+
+  // Stop any Tune (normal or two-tone) first, so the slider holds the normal TX
+  // power and the Tune/TX power memories are settled before bench power moves.
+  if (m_tune || m_twoToneActive)
+    {
+      if (m_twoToneActive) stopTwoTone (QStringLiteral ("dummy-load mode changed"));
+      if (m_tune) stop_tuning ();
+    }
+
+  if (on)
+    {
+      m_txGate.dummyLoadTestMode = true;
+      int const target = m_benchPower.activate (ui->outAttenuation->value ());
+      m_benchApplyingSlider = true;
+      ui->outAttenuation->setValue (target);
+      m_benchApplyingSlider = false;
+      m_benchLastBand = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
+      m_benchBandSeen = true;
+      QString msg = QStringLiteral ("Dummy-load: ON, bench Pwr -%1 dB (normal -%2 dB)")
+        .arg (m_benchPower.benchAttenDb (), 0, 'f', 1)
+        .arg (m_benchPower.normalUnits / 10.0, 0, 'f', 1);
+      if (target - m_benchPower.normalUnits < omnijt::kBenchExtraAttenDb * omnijt::kSliderUnitsPerDb)
+        {
+          msg += QStringLiteral (". Pwr slider is at its minimum output; lower the radio power instead");
+        }
+      jtverseAlert (1, msg);
+      statusBar ()->showMessage (msg, 10000);
+    }
+  else
+    {
+      if (m_tx_when_ready || m_transmitting)
+        {
+          m_tx_when_ready = false;
+          m_btxok = false;
+          m_useMultiStreamSentinelThisPeriod = false;
+          stopTx2 ();
+        }
+      m_txGate.dummyLoadTestMode = false;
+      if (m_benchPower.active)
+        {
+          int const restore = m_benchPower.deactivate ();
+          m_benchApplyingSlider = true;
+          ui->outAttenuation->setValue (restore);
+          m_benchApplyingSlider = false;
+        }
+      m_useMultiStreamSentinelThisPeriod = false;
+      QString const msg = QStringLiteral ("Dummy-load: OFF (%1), normal Pwr restored").arg (offReason);
+      jtverseAlert (offReason == QStringLiteral ("digital clip") ? 2 : 1, msg);
+      statusBar ()->showMessage (msg, 10000);
+    }
+  updateJtverseWindowTitle ();
+  refreshBenchUi ();
+#endif
+}
+
+void MainWindow::benchCheckBandChange (QString const& band)
+{
+  if (!m_benchBandSeen)
+    {
+      m_benchLastBand = band;
+      m_benchBandSeen = !band.isEmpty ();
+      return;
+    }
+  if (band.isEmpty () || band == m_benchLastBand) return;
+  QString const prev = m_benchLastBand;
+  m_benchLastBand = band;
+  if (m_txGate.dummyLoadTestMode && !prev.isEmpty ())
+    {
+      setDummyLoadMode (false, QStringLiteral ("band change"));
+    }
+}
+
+QString MainWindow::saveDummyLoadWav (std::vector<int16_t> const& pcm, int sampleRate, int streams, bool twoTone)
+{
+  std::string const base = omnijt::Diag::instance ().baseDir ();
+  if (base.empty () || pcm.empty ()) return {};
+  QString const dir = QString::fromStdString (base) + QStringLiteral ("/tx");
+  QDir ().mkpath (dir);
+  std::string const name = omnijt::dummyLoadWavName (
+    QDateTime::currentSecsSinceEpoch (), streams, m_benchPower.benchAttenDb (), twoTone);
+  QString path = dir + QStringLiteral ("/") + QString::fromStdString (name);
+  if (QFileInfo::exists (path))
+    {
+      path = dir + QStringLiteral ("/") + QString::fromStdString (name.substr (0, name.size () - 4))
+        + QStringLiteral ("_%1.wav").arg (QDateTime::currentMSecsSinceEpoch () % 1000);
+    }
+  if (!omnijt::MultiStreamTx::writeWav16 (path.toStdString (), pcm, sampleRate)) return {};
+  return path;
+}
+
+void MainWindow::writeDummyLoadLog (omnijt::DummyLoadLogRow row)
+{
+  std::string const base = omnijt::Diag::instance ().baseDir ();
+  if (base.empty ()) return;
+  QDir ().mkpath (QString::fromStdString (base));
+  QString const path = QString::fromStdString (base) + QStringLiteral ("/dummyload_log.csv");
+  bool const isNew = !QFileInfo::exists (path) || QFileInfo (path).size () == 0;
+  QFile f (path);
+  if (!f.open (QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) return;
+  if (isNew) f.write ((omnijt::dummyLoadCsvHeader () + "\n").c_str ());
+  f.write ((omnijt::dummyLoadCsvLine (row) + "\n").c_str ());
+  f.close ();
+}
+
+void MainWindow::onTwoToneRequested (bool start)
+{
+#if OMNIJT_RX_ONLY
+  Q_UNUSED (start);
+  return;
+#else
+  if (!start)
+    {
+      if (m_twoToneActive) stopTwoTone (QStringLiteral ("stopped"));
+      refreshBenchUi ();
+      return;
+    }
+  if (!dummyLoadPathActive ())
+    {
+      jtverseAlert (1, QStringLiteral ("Two-tone: only in dummy-load mode"));
+      refreshBenchUi ();
+      return;
+    }
+  if (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ())
+    {
+      jtverseAlert (1, QStringLiteral ("Two-tone: turn Sim off first"));
+      refreshBenchUi ();
+      return;
+    }
+  if (m_tci_audio)
+    {
+      jtverseAlert (1, QStringLiteral ("Two-tone: not available with TCI audio"));
+      refreshBenchUi ();
+      return;
+    }
+  if (m_transmitting || m_tune || m_tx_when_ready || m_btxok || ui->tuneButton->isChecked ())
+    {
+      jtverseAlert (1, QStringLiteral ("Two-tone: turn off Enable Tx and stop any transmission first"));
+      refreshBenchUi ();
+      return;
+    }
+
+  // Loop length: 0.5 s = 30 beat cycles of 60 Hz, phase-continuous at the seam.
+  auto tt = omnijt::generateTwoTone (1500.0, 1560.0, 0.5, std::min (m_multiStreamTargetPeakDbfs, -1.0), false);
+  bool const clip = !m_txGate.checkBufferAndLatchClip (tt);
+  saveDummyLoadWav (tt.wavePcm16, tt.sampleRate, 2, true);
+  omnijt::DummyLoadLogRow row;
+  row.utcSec = QDateTime::currentSecsSinceEpoch ();
+  row.band = (m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand).toStdString ();
+  row.dialHz = static_cast<int64_t> (m_freqNominal);
+  row.offsetsHz = {1500.0, 1560.0};
+  row.streams = 2;
+  row.kind = "2tone";
+  row.peakDbfs = tt.peakDbfs;
+  row.perStreamDb = tt.perStreamPowerRelSingleDb;
+  row.benchAttenDb = m_benchPower.benchAttenDb ();
+  row.clipResult = clip ? "clip" : "ok";
+  writeDummyLoadLog (row);
+  if (clip)
+    {
+      setDummyLoadMode (false, QStringLiteral ("digital clip"));
+      jtverseAlert (2, QStringLiteral ("TX CLIP: two-tone clipped; dummy-load mode off"));
+      return;
+    }
+  int const waveLen = static_cast<int> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
+  omnijt::MultiStreamTx::copyToFoxcomWave (tt, foxcom_.wave, waveLen);
+  int const loopLen = std::min (static_cast<int> (tt.waveFloat.size ()), waveLen);
+  omnijt::setTwoTonePlayback (true, loopLen);
+  m_twoToneActive = true;
+  m_useMultiStreamSentinelThisPeriod = false;
+  ui->tuneButton->setChecked (true);
+  on_tuneButton_clicked (true);
+  if (!m_tune)
+    {
+      // Tune did not start: roll back so the next Tune is a normal single tone.
+      m_twoToneActive = false;
+      omnijt::setTwoTonePlayback (false, 0);
+      ui->tuneButton->setChecked (false);
+      jtverseAlert (1, QStringLiteral ("Two-tone: Tune did not start"));
+    }
+  jtverseAlert (0, QStringLiteral ("Two-tone: 1500+1560 Hz, peak %1 dBFS").arg (tt.peakDbfs, 0, 'f', 2));
+  refreshBenchUi ();
+#endif
+}
+
+void MainWindow::stopTwoTone (QString const& why)
+{
+  if (!m_twoToneActive) return;
+  if (m_tune)
+    {
+      stop_tuning ();   // end_tuning clears the two-tone state after the modulator stops
+    }
+  if (m_twoToneActive)
+    {
+      m_twoToneActive = false;
+      omnijt::setTwoTonePlayback (false, 0);
+    }
+  jtverseAlert (0, QStringLiteral ("Two-tone: %1").arg (why));
+  refreshBenchUi ();
 }
