@@ -36,6 +36,9 @@ namespace omnijt
     int dupeWindowDays {30};   // automation only; MultiQSO/DupeWindowDays
     bool showRecent {true};
     int recentCount {6};
+    // alpha6: NOT persisted; always OFF at launch
+    bool dummyLoadTestMode {false};
+    bool clipFallbackActive {false};
   };
 
   class JtverseSettingsTab final
@@ -91,6 +94,10 @@ namespace omnijt
     QSpinBox * m_diagMaxAge {nullptr};
     QSpinBox * m_diagMaxSize {nullptr};
     QLabel * m_diagFolder {nullptr};
+
+    QCheckBox * m_dummyLoadTx {nullptr};
+    QLabel * m_txStatusNote {nullptr};
+    bool m_clipFallbackActive {false};
   };
 }
 

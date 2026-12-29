@@ -110,7 +110,8 @@ namespace omnijt
       MultiStreamTxResult const& result,
       std::string const& mode,
       std::string const& band,
-      bool rxOnlySimulated);
+      bool rxOnlySimulated,
+      bool forceSave = false);
 
     // (c) Append one sequencer event to <baseDir>/events_YYYYMMDD.jsonl.
     void recordEvent (SequencerEvent const& ev);

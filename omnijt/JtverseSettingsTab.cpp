@@ -1,6 +1,11 @@
 // JTverse, GPL-3, derived from WSJT-X/WSJT-Z
 
 #include "omnijt/JtverseSettingsTab.hpp"
+#ifdef __has_include
+#  if __has_include("wsjtx_config.h")
+#    include "wsjtx_config.h"
+#  endif
+#endif
 #include "omnijt/Alpha4Common.hpp"
 
 #include <QCheckBox>
@@ -276,14 +281,33 @@ namespace omnijt
     dgLay->addLayout (folderRow);
     col->addWidget (dg);
 
-    // ---- TX (disabled) ----
+    // ---- TX ----
     auto * tx = new QGroupBox (tr ("TX"), body);
     auto * txLay = new QVBoxLayout (tx);
+#if defined(OMNIJT_RX_ONLY) && OMNIJT_RX_ONLY
     auto * txNote = new QLabel (tr ("This is an RX-only test build. Multi-stream transmit and TX unlock are not available."), tx);
     txNote->setWordWrap (true);
-    txNote->setToolTip (tr ("Transmitting several QSOs at once will only be offered after the dummy-load linearity tests."));
     txLay->addWidget (txNote);
     tx->setEnabled (false);
+#else
+    m_dummyLoadTx = new QCheckBox (tr ("Dummy-load test mode: allow 2\u20133 stream TX (bench only)"), tx);
+    m_dummyLoadTx->setChecked (false);
+    m_dummyLoadTx->setToolTip (tr (
+      "Bench-only dummy-load test mode. Unlocks 2\u20133 simultaneous TX streams (60 Hz FT8 / 100 Hz FT4 "
+      "tight cluster, constant per-stream level, -1 dBFS headroom, forced TX WAV capture to diag\\, "
+      "and automatic clip fallback to 1 stream for the rest of the session). Never saved; resets OFF at every launch.\n\n"
+      "Flex 8600 note: the 8600 has no ALC meter for DAX TX. The analog guards (SmartSDR TX Level meter, "
+      "PROC off, TX EQ flat/off, and PGXL drive/protection) are watched at the bench by the operator and "
+      "Flex Wrangler, not read by software in this build."));
+    txLay->addWidget (m_dummyLoadTx);
+
+    m_txStatusNote = new QLabel (tr (
+      "Not saved — resets to OFF at every launch. With Max QSOs = 1, single-stream TX operates like stock WSJT-Z. "
+      "With Max QSOs = 2\u20133 and this box off, TX is locked."), tx);
+    m_txStatusNote->setWordWrap (true);
+    m_txStatusNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+    txLay->addWidget (m_txStatusNote);
+#endif
     col->addWidget (tx);
 
     col->addStretch (1);
@@ -381,6 +405,35 @@ namespace omnijt
     m_diagHealth->setChecked (v.diag.healthLog);
     m_diagMaxAge->setValue (qBound (1, v.diag.maxAgeDays, 365));
     m_diagMaxSize->setValue (qBound (10, v.diag.maxSizeMb, 102400));
+    m_clipFallbackActive = v.clipFallbackActive;
+    if (m_dummyLoadTx)
+      {
+        if (m_clipFallbackActive)
+          {
+            m_dummyLoadTx->setChecked (false);
+            m_dummyLoadTx->setEnabled (false);
+            if (m_txStatusNote)
+              {
+                m_txStatusNote->setText (tr (
+                  "CLIP FALLBACK ACTIVE: a digital clip occurred earlier in this session. "
+                  "Multi-stream TX is locked to 1 stream until JTverse is restarted."));
+                m_txStatusNote->setStyleSheet (QStringLiteral (
+                  "QLabel { color: #b71c1c; font-weight: bold; font-size: 11px; }"));
+              }
+          }
+        else
+          {
+            m_dummyLoadTx->setEnabled (true);
+            m_dummyLoadTx->setChecked (v.dummyLoadTestMode);
+            if (m_txStatusNote)
+              {
+                m_txStatusNote->setText (tr (
+                  "Not saved \u2014 resets to OFF at every launch. With Max QSOs = 1, single-stream TX operates like stock WSJT-Z. "
+                  "With Max QSOs = 2\u20133 and this box off, TX is locked."));
+                m_txStatusNote->setStyleSheet (QStringLiteral ("QLabel { color: #555555; font-size: 11px; }"));
+              }
+          }
+      }
   }
 
   JtverseSettingsValues JtverseSettingsTab::values () const
@@ -411,6 +464,8 @@ namespace omnijt
     v.diag.healthLog = m_diagHealth->isChecked ();
     v.diag.maxAgeDays = m_diagMaxAge->value ();
     v.diag.maxSizeMb = m_diagMaxSize->value ();
+    v.clipFallbackActive = m_clipFallbackActive;
+    v.dummyLoadTestMode = (m_dummyLoadTx && !m_clipFallbackActive) ? m_dummyLoadTx->isChecked () : false;
     return v;
   }
 

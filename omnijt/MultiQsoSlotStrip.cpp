@@ -56,11 +56,26 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   auto * hb = new QVBoxLayout (headerBox_);
   hb->setContentsMargins (4, 2, 4, 2);
   hb->setSpacing (0);
+  dummyLoadBanner_ = new QLabel (QStringLiteral ("DUMMY LOAD TEST MODE"), headerBox_);
+  dummyLoadBanner_->setAlignment (Qt::AlignCenter);
+  dummyLoadBanner_->setStyleSheet (QStringLiteral (
+    "QLabel { background-color: #c62828; color: #ffffff; font-weight: bold; "
+    "font-size: 10px; padding: 2px 5px; border-radius: 2px; }"));
+  dummyLoadBanner_->setVisible (false);
+  hb->addWidget (dummyLoadBanner_);
+
   headerLabel_ = new QLabel (headerBox_);
   headerLabel_->setAlignment (Qt::AlignLeft | Qt::AlignVCenter);
   hb->addWidget (headerLabel_);
   statusLabel_ = new QLabel (headerBox_);
   hb->addWidget (statusLabel_);
+
+  txReadoutLabel_ = new QLabel (headerBox_);
+  txReadoutLabel_->setTextFormat (Qt::PlainText);
+  txReadoutLabel_->setStyleSheet (QStringLiteral (
+    "QLabel { font-family: monospace; font-size: 9px; color: #333333; }"));
+  txReadoutLabel_->setVisible (false);
+  hb->addWidget (txReadoutLabel_);
   for (int i = 0; i < 4; ++i)
     {
       auto * l = new QLabel (headerBox_);
@@ -219,10 +234,27 @@ void MultiQsoSlotStrip::setSlotCount (int maxQsos)
 
 void MultiQsoSlotStrip::refreshVisibility ()
 {
-  bool const multi = slotCount_ > 1;
+  bool const multi = slotCount_ > 1 || dummyLoadTestMode_;
   topRow_->setVisible (multi);
   recentRow_->setVisible (recentShow_);
   setVisible (multi || recentShow_);
+}
+
+void MultiQsoSlotStrip::setDummyLoadTestMode (bool on)
+{
+  dummyLoadTestMode_ = on;
+  if (dummyLoadBanner_) dummyLoadBanner_->setVisible (on);
+  refreshHeader ();
+  refreshVisibility ();
+}
+
+void MultiQsoSlotStrip::setTxReadout (int streams, double perStreamRelDb, double peakDbfs, bool valid)
+{
+  txReadoutStreams_ = streams;
+  txReadoutRelDb_ = perStreamRelDb;
+  txReadoutPeakDbfs_ = peakDbfs;
+  txReadoutValid_ = valid;
+  refreshHeader ();
 }
 
 void MultiQsoSlotStrip::setUseMiles (bool miles)
@@ -246,8 +278,9 @@ void MultiQsoSlotStrip::setLogQueuePending (int pending, int totalSimLogged)
 void MultiQsoSlotStrip::refreshHeader ()
 {
   headerLabel_->setText (QStringLiteral ("Multi-QSO (%1)").arg (slotCount_));
+  if (dummyLoadBanner_) dummyLoadBanner_->setVisible (dummyLoadTestMode_);
   QString st;
-  if (simulated_) st += QStringLiteral ("RX-only SIM");
+  if (simulated_) st += QStringLiteral ("SIM");
   if (queuePending_ > 0 || totalSimLogged_ > 0)
     {
       if (!st.isEmpty ()) st += QStringLiteral ("  ");
@@ -255,6 +288,21 @@ void MultiQsoSlotStrip::refreshHeader ()
     }
   statusLabel_->setText (st);
   statusLabel_->setVisible (!st.isEmpty ());
+  if (txReadoutLabel_)
+    {
+      if (txReadoutValid_)
+        {
+          txReadoutLabel_->setText (QStringLiteral ("TX: %1 str | %2 dB/str | Peak %3 dBFS")
+            .arg (txReadoutStreams_)
+            .arg (txReadoutRelDb_, 0, 'f', 2)
+            .arg (txReadoutPeakDbfs_, 0, 'f', 1));
+          txReadoutLabel_->setVisible (true);
+        }
+      else
+        {
+          txReadoutLabel_->setVisible (false);
+        }
+    }
   refreshAlerts ();
 }
 

@@ -55,6 +55,10 @@ public:
   void setRecent (RecentList const& recent);
   void flashRecentChip (QString const& call);
 
+  // alpha6: persistent red dummy-load marker and read-only TX readout.
+  void setDummyLoadTestMode (bool on);
+  void setTxReadout (int streams, double perStreamRelDb, double peakDbfs, bool valid);
+
   // Test/screenshot helper: stop timers so a flash stays visible.
   void freezeTimersForShot ();
 
@@ -91,8 +95,10 @@ private:
   bool darkTheme () const;
 
   QFrame * headerBox_ = nullptr;
+  QLabel * dummyLoadBanner_ = nullptr;
   QLabel * headerLabel_ = nullptr;
   QLabel * statusLabel_ = nullptr;
+  QLabel * txReadoutLabel_ = nullptr;
   QVector<QLabel *> alertLabels_;
   QWidget * topRow_ = nullptr;
   QFrame * nextFrame_ = nullptr;
@@ -100,7 +106,12 @@ private:
   QVector<CardWidgets> cards_;
   int slotCount_ = 1;
   bool useMiles_ = false;
-  bool simulated_ = true;
+  bool simulated_ = false;
+  bool dummyLoadTestMode_ = false;
+  bool txReadoutValid_ = false;
+  int txReadoutStreams_ = 0;
+  double txReadoutRelDb_ = 0.0;
+  double txReadoutPeakDbfs_ = -120.0;
   int queuePending_ = 0;
   int totalSimLogged_ = 0;
 

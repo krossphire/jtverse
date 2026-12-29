@@ -103,6 +103,56 @@ namespace
 
 namespace omnijt
 {
+
+  TxGateDecision TxGateState::evaluate (int maxQsos, bool rxOnlyBuild) const
+  {
+    if (rxOnlyBuild)
+      {
+        return TxGateDecision::BlockedMultiStreamLock;
+      }
+    if (maxQsos <= 1)
+      {
+        return TxGateDecision::StockSingleStream;
+      }
+    if (clipFallbackActive)
+      {
+        return TxGateDecision::BlockedClipFallback;
+      }
+    if (!dummyLoadTestMode)
+      {
+        return TxGateDecision::BlockedMultiStreamLock;
+      }
+    return TxGateDecision::AllowMultiStream;
+  }
+
+  bool TxGateState::checkBufferAndLatchClip (MultiStreamTxResult const& result)
+  {
+    bool clipped = (result.clippedSamples > 0) || result.guardTripped;
+    if (!clipped)
+      {
+        for (float s : result.waveFloat)
+          {
+            if (!std::isfinite (s) || std::abs (s) >= 1.0f)
+              {
+                clipped = true;
+                break;
+              }
+          }
+      }
+    if (clipped)
+      {
+        clipFallbackActive = true;
+        dummyLoadTestMode = false;
+        return false;
+      }
+    if (!result.ok || result.waveFloat.empty ()
+        || result.numStreams < 1 || result.numStreams > MultiStreamTx::kMaxStreams)
+      {
+        return false;
+      }
+    return true;
+  }
+
   bool MultiStreamTx::isTxAllowed (bool txUnlockSetting)
   {
 #if OMNIJT_RX_ONLY
@@ -141,6 +191,7 @@ namespace omnijt
 
   int16_t MultiStreamTx::quantizeSampleTpdf (float sample, uint64_t& prngState)
   {
+    if (prngState == 0) prngState = 0x5A17C0FFEE1234ULL;
     double const scaled = static_cast<double> (sample) * 32767.0;
     double const dither = uniform01 (prngState) - uniform01 (prngState); // TPDF in (-1, 1) LSB
     double const q = std::round (scaled + dither);

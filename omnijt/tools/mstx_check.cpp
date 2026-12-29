@@ -165,12 +165,21 @@ int main (int argc, char** argv)
   std::error_code ec;
   fs::create_directories (outDir, ec);
 
+#if OMNIJT_RX_ONLY
   // Verify compile-time RX-only lock
   if (omnijt::MultiStreamTx::isTxAllowed (true) || omnijt::MultiStreamTx::isTxAllowed (false))
     {
       std::cerr << "FATAL: OMNIJT_RX_ONLY lock is NOT active!\n";
       return 2;
     }
+#else
+  // TX build: must still refuse when unlock is false, and allow only when unlock is true
+  if (omnijt::MultiStreamTx::isTxAllowed (false) || !omnijt::MultiStreamTx::isTxAllowed (true))
+    {
+      std::cerr << "FATAL: TX gate isTxAllowed() mismatch in TX build!\n";
+      return 2;
+    }
+#endif
 
   std::vector<TestCase> const cases = {
     {

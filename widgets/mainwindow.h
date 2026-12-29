@@ -1173,10 +1173,17 @@ private:
   bool m_simSendUdpLog {false};
   int m_totalSimLogged {0};
 
-  // JTverse Multi-Stream TX & Diagnostics (alpha3)
+  // JTverse Multi-Stream TX & Diagnostics (alpha3/alpha6)
   void setupDiagnosticsUi ();
+  void updateJtverseWindowTitle ();
+  bool prepareMultiStreamTxWaveform ();
+  void notifyTxBlockedByGate (omnijt::TxGateDecision decision);
   double m_multiStreamTargetPeakDbfs {-1.0};
-  bool m_multiStreamTxUnlock {false}; // Default OFF; ignored when OMNIJT_RX_ONLY=1
+  omnijt::TxGateState m_txGate; // dummyLoadTestMode is NEVER persisted; OFF at every launch
+  std::vector<std::string> m_pendingMultiStreamTxMsgs;
+  bool m_useMultiStreamSentinelThisPeriod {false};
+  qint64 m_lastTxBlockedAlertBucket {-1};
+  qint64 m_lastTxPrepareFailBucket {-1};
   omnijt::DiagConfig m_diagConfig;
   QElapsedTimer m_diagDecodeTimer;
 

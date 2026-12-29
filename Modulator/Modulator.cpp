@@ -324,8 +324,10 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
           if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
             m_amp=32767.0;
             if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
+              constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
+              float const wf = (m_ic >= 0 && m_ic < kFoxWaveLen) ? foxcom_.wave[m_ic] : 0.0f;
               uint64_t ds = static_cast<uint64_t> (m_ditherState);
-              sample = omnijt::MultiStreamTx::quantizeSampleTpdf (foxcom_.wave[m_ic], ds);
+              sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
               m_ditherState = static_cast<quint64> (ds);
             } else {
               sample=qRound(m_amp*foxcom_.wave[m_ic]);

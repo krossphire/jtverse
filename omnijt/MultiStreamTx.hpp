@@ -78,6 +78,35 @@ namespace omnijt
     std::vector<int16_t> wavePcm16;     // 48 kHz mono 16-bit PCM (TPDF-dithered)
   };
 
+
+  enum class TxGateDecision
+  {
+    StockSingleStream,      // Max QSOs == 1 -> normal stock WSJT-Z single-stream TX
+    AllowMultiStream,       // Max QSOs 2..3, dummyLoadTestMode ON, !clipFallback, !OMNIJT_RX_ONLY
+    BlockedMultiStreamLock, // Max QSOs > 1, dummyLoadTestMode OFF (or OMNIJT_RX_ONLY) -> block TX
+    BlockedClipFallback     // Digital clip occurred earlier in session -> forced 1-stream fallback
+  };
+
+  struct TxGateState
+  {
+    bool dummyLoadTestMode {false};   // Never persisted; OFF at every launch
+    bool clipFallbackActive {false};  // Latches true for rest of session on any clipped sample
+
+    TxGateDecision evaluate (int maxQsos, bool rxOnlyBuild
+#if OMNIJT_RX_ONLY
+                             = true
+#else
+                             = false
+#endif
+                             ) const;
+
+    // Enforce stream count cap (<= 3) and digital clip guard.
+    // On any clipped sample or guard trip, latches clipFallbackActive = true
+    // and clears dummyLoadTestMode = false for the rest of the session.
+    // Returns true only when the buffer is safe to transmit.
+    bool checkBufferAndLatchClip (MultiStreamTxResult const& result);
+  };
+
   class MultiStreamTx
   {
   public:

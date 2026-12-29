@@ -268,13 +268,14 @@ namespace omnijt
     MultiStreamTxResult const& result,
     std::string const& mode,
     std::string const& band,
-    bool rxOnlySimulated)
+    bool rxOnlySimulated,
+    bool forceSave)
   {
     std::string pathStr;
     bool shouldPrune = false;
     {
       std::lock_guard<std::mutex> lock (m_mutex);
-      if (!m_cfg.enabled || !m_cfg.saveTxWav || m_baseDir.empty () || !result.ok)
+      if ((!forceSave && (!m_cfg.enabled || !m_cfg.saveTxWav)) || m_baseDir.empty () || !result.ok)
         {
           return {};
         }
