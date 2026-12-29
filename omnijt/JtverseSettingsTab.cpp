@@ -123,10 +123,10 @@ namespace omnijt
       auto * item = new QListWidgetItem (tr ("Skip stations worked within the dupe window on this band and mode (always on)"), m_dupeSkip);
       item->setFlags (Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
       item->setCheckState (Qt::Checked);
-      item->setToolTip (tr ("Always on: automation never picks a station worked within the dupe window on this band and mode."));
+      item->setToolTip (tr ("Always on: automation never picks a station worked within the dupe window on this band and mode.\nCQ POTA stations are exempt (they move parks); automation still waits 2 h before reworking the same activator"));
     }
     m_dupeSkip->setEnabled (false);   // greyed, cannot be unticked
-    m_dupeSkip->setToolTip (tr ("Always on: automation never picks or bumps in a station worked within the dupe window on this band and mode, whether it is in your imported log or was worked earlier in this session."));
+    m_dupeSkip->setToolTip (tr ("Always on: automation never picks or bumps in a station worked within the dupe window on this band and mode, whether it is in your imported log or was worked earlier in this session.\nCQ POTA stations are exempt (they move parks); automation still waits 2 h before reworking the same activator"));
     prLay->addWidget (m_dupeSkip);
     {
       // alpha4: automation dupe window. Manual double-clicks always use a fixed 24 hours.
@@ -137,7 +137,7 @@ namespace omnijt
         {
           m_dupeWindow->addItem (QString::fromStdString (dupeWindowLabel (d)), d);
         }
-      m_dupeWindow->setToolTip (tr ("Applies to Auto CQ and Auto Call picks only. Default 30 days. Never (anytime in log) means any past QSO on that band and mode counts. A manual double-click always uses 24 hours: within 24 hours it warns once and adds on a second double-click; older than 24 hours it is added straight away."));
+      m_dupeWindow->setToolTip (tr ("Applies to Auto CQ and Auto Call picks only. Default 30 days. Never (anytime in log) means any past QSO on that band and mode counts. A manual double-click always uses 24 hours: within 24 hours it warns once and adds on a second double-click; older than 24 hours it is added straight away.\nCQ POTA stations are exempt (they move parks); automation still waits 2 h before reworking the same activator"));
       dwRow->addWidget (dwLabel);
       dwRow->addWidget (m_dupeWindow);
       dwRow->addStretch (1);

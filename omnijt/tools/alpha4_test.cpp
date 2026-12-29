@@ -62,15 +62,15 @@ int main ()
 {
   std::cout << "=== JTverse 0.1.0-alpha4 offline tests ===\n";
 
-  std::cout << "\nCallsign normalization\n";
-  check (normalizeCall ("K1ABC/P") == "K1ABC", "K1ABC/P -> K1ABC");
-  check (normalizeCall ("K1ABC/QRP") == "K1ABC", "K1ABC/QRP -> K1ABC");
-  check (normalizeCall ("VE3/K1ABC") == "K1ABC", "VE3/K1ABC -> K1ABC");
+  std::cout << "\nExact callsign matching\n";
+  check (normalizeCall ("K1ABC/P") == "K1ABC/P", "K1ABC/P keeps /P");
+  check (normalizeCall ("K1ABC/QRP") == "K1ABC/QRP", "K1ABC/QRP keeps /QRP");
+  check (normalizeCall ("VE3/K1ABC") == "VE3/K1ABC", "VE3/K1ABC keeps prefix");
   check (normalizeCall ("k1abc") == "K1ABC", "lower case -> K1ABC");
   check (normalizeCall ("<K1ABC>") == "K1ABC", "<K1ABC> -> K1ABC");
-  check (normalizeCall ("<PJ4/K1ABC>") == "K1ABC", "<PJ4/K1ABC> -> K1ABC");
-  check (normalizeCall ("W1AW/4") == "W1AW", "W1AW/4 -> W1AW");
-  check (normalizeCall ("DL/K5PO/P") == "K5PO", "DL/K5PO/P -> K5PO");
+  check (normalizeCall ("<PJ4/K1ABC>") == "PJ4/K1ABC", "<PJ4/K1ABC> -> PJ4/K1ABC");
+  check (normalizeCall ("W1AW/4") == "W1AW/4", "W1AW/4 keeps /4");
+  check (normalizeCall ("DL/K5PO/P") == "DL/K5PO/P", "DL/K5PO/P kept");
   check (normalizeCall ("  JA1ABC ") == "JA1ABC", "whitespace trimmed");
   check (normalizeCall ("<...>") == "...", "unresolved hash <...> stays distinct");
 
@@ -109,22 +109,35 @@ int main ()
       check (picked != c.dupe, c.name);
       (void) r;
     }
-  // Normalized session dupe: worked K1ABC, then K1ABC/P calls.
+  // Different prefixes/suffixes are different stations for the session dupe gate.
+  for (std::string const variant : {"K1ABC/P", "K1ABC/QRP", "VE3/K1ABC"})
+    {
+      MultiQsoSequencer seq (2);
+      setup (seq);
+      completeRun (seq, "K1ABC", T0);
+      seq.processPeriod ({}, 0, T0 + 90, "20m", "FT8");
+      seq.processPeriod ({mk ("K5PO " + variant + " FN31"), mk ("K5PO K1ABC FN31")}, 0, T0 + 600, "20m", "FT8");
+      check (has (seq, variant) && !has (seq, "K1ABC"), "session: " + variant + " is not a dupe of worked K1ABC, exact K1ABC still is");
+    }
   {
-    MultiQsoSequencer seq (2);
+    MultiQsoSequencer seq (1);
     setup (seq);
-    completeRun (seq, "K1ABC", T0);
-    seq.processPeriod ({}, 0, T0 + 90, "20m", "FT8");
-    seq.processPeriod ({mk ("K5PO K1ABC/P FN31"), mk ("K5PO W2BBB FN31")}, 0, T0 + 600, "20m", "FT8");
-    check (!has (seq, "K1ABC") && has (seq, "W2BBB"), "session dupe matches K1ABC/P against worked K1ABC");
+    check (!seq.isSessionDupe ("K1ABC", "20m", "FT8", T0), "unworked call is not a session dupe");
+    WorkedIndex exact;
+    exact.note ("<k1abc/p>", "20m", "FT8", T0);
+    check (exact.lastWorked ("K1ABC/P", "20m", "FT8") == T0, "exact match is case-insensitive and strips hash brackets");
   }
-  // Imported log timestamp path with normalization.
+  // Imported log timestamp path, exact call.
   {
     WorkedIndex idx;
     int64_t const t = adifUtc ("20261201", "183000");
     check (t > 0, "ADIF qso_date + time_on parsed");
     idx.note ("VE3/K1ABC", "20m", "FT8", t);
-    check (idx.lastWorked ("K1ABC/P", "20M", "ft8") == t, "log index: VE3/K1ABC found by K1ABC/P, band/mode case-insensitive");
+    check (idx.lastWorked ("<ve3/k1abc>", "20M", "ft8") == t, "log index: exact VE3/K1ABC found, case-insensitive, hash brackets stripped");
+    check (idx.lastWorked ("K1ABC", "20m", "FT8") == -1 && idx.lastWorked ("K1ABC/P", "20m", "FT8") == -1
+           && idx.lastWorked ("K1ABC/QRP", "20m", "FT8") == -1,
+           "log index: VE3/K1ABC does not match K1ABC, K1ABC/P or K1ABC/QRP");
+    idx.note ("K1ABC", "20m", "FT8", t);
     check (idx.lastWorked ("K1ABC", "40m", "FT8") == -1, "log index: other band not matched");
     check (idx.dupeWorkedAt ("K1ABC", "20m", "FT8", t + 29 * D, 30) == t, "log index: 29 days later inside 30-day window");
     check (idx.dupeWorkedAt ("K1ABC", "20m", "FT8", t + 31 * D, 30) == -1, "log index: 31 days later outside 30-day window");
@@ -134,10 +147,10 @@ int main ()
 
     MultiQsoSequencer seq (1);
     setup (seq);
-    auto d = mk ("K5PO K1ABC/QRP FN31");
+    auto d = mk ("K5PO K1ABC FN31");
     d.logLastWorkedUtcSec = t;
     seq.processPeriod ({d, mk ("K5PO W2BBB FN31")}, 0, t + 10 * D, "20m", "FT8");
-    check (!has (seq, "K1ABC") && has (seq, "W2BBB"), "auto gate: log QSO 10 days ago blocks K1ABC/QRP with 30-day window");
+    check (!has (seq, "K1ABC") && has (seq, "W2BBB"), "auto gate: log QSO 10 days ago blocks K1ABC with 30-day window");
     MultiQsoSequencer s2 (1);
     setup (s2);
     s2.processPeriod ({d, mk ("K5PO W2BBB FN31")}, 0, t + 31 * D, "20m", "FT8");
@@ -226,8 +239,10 @@ int main ()
     MultiQsoSequencer seq (2);
     setup (seq);
     seq.processPeriod ({mk ("K5PO W1AAA FN31")}, 0, T0, "20m", "FT8");
+    auto r0 = seq.manualAdd (mk ("CQ <W1AAA> FN31"), 0, T0, "20m", "FT8");
+    check (r0.status == ManualAddStatus::AlreadyActive, "manual pick of the exact station already in a slot is ignored");
     auto r = seq.manualAdd (mk ("CQ W1AAA/P FN31"), 0, T0, "20m", "FT8");
-    check (r.status == ManualAddStatus::AlreadyActive, "manual pick of a station already in a slot (base call) is ignored");
+    check (r.status == ManualAddStatus::Added && has (seq, "W1AAA/P"), "manual pick of W1AAA/P adds a separate station while W1AAA is active");
   }
 
   std::cout << "\nCycle wait\n";
@@ -283,7 +298,7 @@ int main ()
 
     DupeArm arm;
     check (arm.click ("JA1ABC", T0) == DupeArm::Result::Armed, "first double-click on a dupe arms only");
-    check (arm.click ("JA1ABC/P", T0 + 10) == DupeArm::Result::Confirmed, "second double-click on same base call within 30 s confirms");
+    check (arm.click ("<ja1abc>", T0 + 10) == DupeArm::Result::Confirmed, "second double-click on the same exact call within 30 s confirms");
     check (!arm.armed (T0 + 11), "arm cleared after confirm");
     arm.click ("JA1ABC", T0 + 100);
     check (arm.click ("JA1ABC", T0 + 131) == DupeArm::Result::Armed, "second click after 30 s timeout re-arms instead of confirming");
@@ -325,7 +340,9 @@ int main ()
     check (rl.chips (3).size () == 3 && rl.chips (3).front ().call == "K7AAA", "chip count 3 shows the 3 newest");
     check (rl.chips (9).size () == 6 && rl.chips (1).size () == 3, "chip count clamped to 3..6");
     check (rl.sessionQsos () == 8 && rl.sessionNewDxcc () == 1, "session count includes QSOs scrolled out of the list");
-    check (rl.findChip ("K6AAA/P", 6) == 1 && rl.findChip ("N0NONE", 6) == -1, "dupe flash finds the matching chip by base call");
+    check (rl.findChip ("<k6aaa>", 6) == 1 && rl.findChip ("N0NONE", 6) == -1, "dupe flash finds the matching chip by exact call, case-insensitive");
+    check (rl.findChip ("K6AAA/P", 6) == -1 && rl.findChip ("K6AAA/QRP", 6) == -1 && rl.findChip ("VE3/K6AAA", 6) == -1,
+           "dupe flash does not match prefixed or suffixed variants");
   }
   {
     // Logged card held one period, then released to Recent.
@@ -337,6 +354,89 @@ int main ()
     check (rc.completed.size () == 1 && rc.released.empty () && has (seq, "W1AAA"), "Logged card stays for one period");
     auto rn = seq.processPeriod ({}, 0, T0 + 90, "20m", "FT8");
     check (rn.released.size () == 1 && rn.released[0].call == "W1AAA" && !has (seq, "W1AAA"), "next period: QSO released to Recent and slot freed");
+  }
+
+  std::cout << "\nCQ POTA exemption and 2 h guard\n";
+  {
+    check (kPotaGuardSeconds == 7200, "POTA guard is a constant 2 hours");
+    for (int hours : {3, 1})
+      {
+        // Imported log, Hunt mode.
+        MultiQsoSequencer h (1);
+        setup (h, SequencerMode::Hunt);
+        auto d = mk ("CQ POTA K8PARK EN52");
+        d.logLastWorkedUtcSec = T0;
+        h.processPeriod ({d}, 0, T0 + hours * H, "20m", "FT8");
+        check (has (h, "K8PARK") == (hours == 3),
+               std::string ("Hunt: CQ POTA station worked ") + std::to_string (hours) + " h ago (log) is "
+               + (hours == 3 ? "allowed" : "skipped") + " by automation");
+
+        // Session memory, Run mode.
+        MultiQsoSequencer r (1);
+        setup (r);
+        r.noteCq (mk ("CQ POTA K8PARK EN52"));
+        completeRun (r, "K8PARK", T0);
+        r.processPeriod ({}, 0, T0 + 90, "20m", "FT8");
+        r.processPeriod ({mk ("K5PO K8PARK EN52")}, 0, T0 + 60 + hours * H, "20m", "FT8");
+        check (has (r, "K8PARK") == (hours == 3),
+               std::string ("Run: station whose most recent CQ was CQ POTA, worked ") + std::to_string (hours)
+               + " h ago (session), is " + (hours == 3 ? "allowed" : "skipped"));
+      }
+    {
+      MultiQsoSequencer h (1);
+      setup (h, SequencerMode::Hunt);
+      h.setDupeWindowDays (0);
+      auto plain = mk ("CQ K8PARK EN52");
+      plain.logLastWorkedUtcSec = T0;
+      h.processPeriod ({mk ("CQ POTA K8PARK EN52")}, 0, T0 + 10, "20m", "FT8");
+      h.reset ();
+      h.processPeriod ({plain}, 0, T0 + 3 * H, "20m", "FT8");
+      check (!has (h, "K8PARK"), "a later plain CQ removes the POTA exemption");
+      auto sota = mk ("CQ SOTA K8PARK EN52");
+      sota.logLastWorkedUtcSec = T0;
+      check (!h.isPotaStation (sota), "CQ SOTA is not exempt");
+      auto p = mk ("CQ POTA K7PARK EN52");
+      p.logLastWorkedUtcSec = T0;
+      h.processPeriod ({p}, 0, T0 + 3 * H, "20m", "FT8");
+      check (has (h, "K7PARK"), "CQ POTA is exempt even when the automation window is Never");
+      check (h.autoDupe (p, T0, T0 + H) && !h.autoDupe (p, T0, T0 + 3 * H), "WORKED tag follows the POTA guard");
+
+      auto sim = mk ("CQ POTA K6PARK EN52");
+      sim.toCall = "K5PO";
+      sim.kind = MessageKind::Grid;
+      MultiQsoSequencer r (1);
+      setup (r);
+      sim.logLastWorkedUtcSec = T0;
+      r.processPeriod ({sim}, 0, T0 + 3 * H, "20m", "FT8");
+      check (has (r, "K6PARK"), "simulated Run caller that sent CQ POTA keeps the exemption");
+    }
+    {
+      MultiQsoSequencer m (3);
+      setup (m);
+      DupeArm arm;
+      auto click = [&] (DecodedInput const& d, int64_t last, int64_t now) {
+        if (m.manualNeedsDupeArm (d, last, now)) { arm.click (d.fromCall, now); return false; }
+        arm.reset ();
+        return m.manualAdd (d, 0, now, "20m", "FT8").status == ManualAddStatus::Added;
+      };
+      auto p = mk ("CQ POTA K8PARK EN52");
+      check (click (p, T0, T0 + H) && !arm.armed (T0 + H), "manual click on a CQ POTA station worked 1 h ago goes straight in");
+      check (!m.qsoSlots ()[0].manualDupe, "manual POTA pick has no DUPE tag");
+      m.noteCq (mk ("CQ POTA K7PARK EN52"));
+      check (click (mk ("K5PO K7PARK EN52"), T0, T0 + H) && !arm.armed (T0 + H),
+             "manual click on a station whose most recent CQ was CQ POTA goes straight in");
+      check (!click (mk ("CQ K5PARK EN52"), T0, T0 + H) && arm.armed (T0 + H), "manual click on a non-POTA dupe still arms");
+
+      WorkedIndex idx;
+      idx.note ("K1ABC", "20m", "FT8", T0);
+      for (std::string const v : {"K1ABC/P", "K1ABC/QRP", "VE3/K1ABC"})
+        {
+          auto c = mk ("CQ " + v + " FN31");
+          check (!m.manualNeedsDupeArm (c, idx.lastWorked (v, "20m", "FT8"), T0 + H), "manual click on " + v + " does not arm after working K1ABC");
+        }
+      check (m.manualNeedsDupeArm (mk ("CQ K1ABC FN31"), idx.lastWorked ("k1abc", "20m", "FT8"), T0 + H),
+             "manual click on exact K1ABC still arms");
+    }
   }
 
   std::cout << "\nRelative time wording\n";

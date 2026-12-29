@@ -428,7 +428,7 @@ void MultiQsoSlotStrip::refreshRecent ()
                                                     QString::fromStdString (utcHhMm (e.timeUtcSec)));
       tip += tr ("\nDouble-click to open QRZ");
       chip->setToolTip (tip);
-      chip->setProperty ("call", QString::fromStdString (e.baseCall));
+      chip->setProperty ("call", QString::fromStdString (qrzBaseCall (e.call)));
     }
   sessionLabel_->setText (QStringLiteral ("Session: %1 QSO%2, %3 new DXCC")
                             .arg (recent_.sessionQsos ())

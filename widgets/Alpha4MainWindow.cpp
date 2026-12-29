@@ -179,7 +179,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
 
   // Manual dupe rule: fixed 24 h window, independent of the automation window.
   int64_t const last = jtverseLastWorked (from);
-  bool const manualDupe = last >= 0 && omnijt::withinDupeWindow (last, now, 1);
+  bool const manualDupe = m_multiQsoSequencer.manualNeedsDupeArm (in, last, now);   // never for CQ POTA stations
   bool dupeConfirmed = false;
   if (manualDupe)
     {
@@ -264,9 +264,10 @@ void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedI
 {
   QString const from = QString::fromStdString (in.fromCall);
   if (from.isEmpty ()) return;
+  m_multiQsoSequencer.noteCq (in);
   int64_t const now = QDateTime::currentSecsSinceEpoch ();
   int64_t const last = jtverseLastWorked (from);
-  if (last < 0 || !omnijt::withinDupeWindow (last, now, m_multiQsoSequencer.dupeWindowDays ())) return;
+  if (last < 0 || !m_multiQsoSequencer.autoDupe (in, last, now)) return;
   QString const tag = QStringLiteral ("WORKED ") + QString::fromStdString (omnijt::relativeAgo (last, now));
   QString const msg = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
   for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})

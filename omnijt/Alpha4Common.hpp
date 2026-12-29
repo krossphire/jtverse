@@ -16,11 +16,16 @@
 
 namespace omnijt {
 
-// Upper-case, trim, strip <...> hash brackets, then reduce a compound call to
-// its base call the WSJT-X way (Radio::base_callsign): split on the first '/',
-// keep the longer side (the right side on a tie). K1ABC/P, K1ABC/QRP and
-// VE3/K1ABC all become K1ABC.
+// Dupe matching key: upper-case, trim and strip <...> hash brackets. The call
+// itself is kept exactly, so K1ABC/P, K1ABC/QRP and VE3/K1ABC differ from K1ABC.
 std::string normalizeCall (std::string const& call);
+// Base call used only to open the station's QRZ page.
+std::string qrzBaseCall (std::string const& call);
+
+// CQ POTA stations are exempt from the automation dupe window, but automation
+// won't rework the same POTA call on the same band and mode within 2 hours.
+constexpr int64_t kPotaGuardSeconds = 2 * 3600;
+bool withinPotaGuard (int64_t workedUtcSec, int64_t nowUtcSec);
 
 // Dupe window choices, in days. 0 = "Never (anytime in log)".
 std::vector<int> dupeWindowChoices ();
@@ -41,7 +46,7 @@ std::string utcHhMm (int64_t utcSec);
 
 struct RecentEntry {
   std::string call;       // as worked (may carry /P etc.)
-  std::string baseCall;   // normalizeCall (call)
+  std::string baseCall;   // normalizeCall (call): exact call, upper-cased
   std::string band;
   std::string mode;
   std::string grid;

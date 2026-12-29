@@ -468,8 +468,7 @@ std::string MultiQsoSequencer::upperTrim (std::string const& s)
 
 std::string MultiQsoSequencer::stripBrackets (std::string const& s)
 {
-  // alpha4: normalized base call, so K1ABC/P, VE3/K1ABC and <K1ABC> all
-  // compare equal to K1ABC (dupe gate, active-slot matching, replies).
+  // Upper-case, trim and strip hash brackets; the call itself is kept exact.
   return normalizeCall (s);
 }
 
@@ -698,11 +697,60 @@ bool MultiQsoSequencer::isDupe (DecodedInput const& d, std::string const& from,
                                std::string const& band, std::string const& mode,
                                int64_t nowUtcSec) const
 {
-  // Dupe = same base call, same band, same mode, worked within the dupe window
-  // (default rolling 24 h; 0 = any time in the log). Imported log and session.
+  // Dupe = same exact call, same band, same mode, worked within the dupe window
+  // (default rolling 30 days; 0 = any time in the log). Imported log and session.
+  // CQ POTA activators only get the short 2 h POTA guard.
+  if (isPotaStation (d))
+    {
+      int64_t const last = std::max (d.logLastWorkedUtcSec, sessionWorked_.lastWorked (from, band, mode));
+      return withinPotaGuard (last, nowUtcSec);
+    }
   if (d.dupeOnBandMode) return true; // legacy flag from older callers
   if (withinDupeWindow (d.logLastWorkedUtcSec, nowUtcSec, dupeWindowDays_)) return true;
   return isSessionDupe (from, band, mode, nowUtcSec);
+}
+
+namespace {
+// A CQ, including one the RX-only simulation rewrote as a caller.
+bool cqInfo (DecodedInput const& d, bool& pota)
+{
+  DecodedInput orig;
+  bool const rawCq = !d.rawMessage.empty () && parseFt8Message (d.rawMessage, orig) && orig.kind == MessageKind::CQ;
+  if (d.kind != MessageKind::CQ && !rawCq && d.directedTarget.empty ()) return false;
+  pota = normalizeCall (d.directedTarget.empty () && rawCq ? orig.directedTarget : d.directedTarget) == "POTA";
+  return true;
+}
+} // namespace
+
+void MultiQsoSequencer::noteCq (DecodedInput const& d)
+{
+  bool pota = false;
+  std::string const call = normalizeCall (d.fromCall);
+  if (!call.empty () && cqInfo (d, pota)) lastCqPota_[call] = pota;
+}
+
+bool MultiQsoSequencer::isPotaStation (DecodedInput const& d) const
+{
+  bool pota = false;
+  if (cqInfo (d, pota))
+    {
+      if (pota) return true;
+      // An older CQ line clicked by the operator: the most recent CQ also counts.
+    }
+  auto it = lastCqPota_.find (normalizeCall (d.fromCall));
+  return it != lastCqPota_.end () && it->second;
+}
+
+bool MultiQsoSequencer::autoDupe (DecodedInput const& d, int64_t lastWorkedUtcSec, int64_t nowUtcSec) const
+{
+  if (isPotaStation (d)) return withinPotaGuard (lastWorkedUtcSec, nowUtcSec);
+  return withinDupeWindow (lastWorkedUtcSec, nowUtcSec, dupeWindowDays_);
+}
+
+bool MultiQsoSequencer::manualNeedsDupeArm (DecodedInput const& d, int64_t lastWorkedUtcSec, int64_t nowUtcSec) const
+{
+  if (isPotaStation (d)) return false;
+  return lastWorkedUtcSec >= 0 && withinDupeWindow (lastWorkedUtcSec, nowUtcSec, 1);
 }
 
 int64_t MultiQsoSequencer::sessionLastWorked (std::string const& call, std::string const& band, std::string const& mode) const
@@ -747,6 +795,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
                                                std::string const& mode)
 {
   PeriodResult result;
+  for (auto const& d : decodes) noteCq (d);
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
 
   // Clear slots that finished (Logged) on the previous period so they can refill.

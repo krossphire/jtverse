@@ -279,6 +279,15 @@ public:
   int dupeWindowDays () const { return dupeWindowDays_; }
   // Latest time this station was worked on band/mode in this session, or -1.
   int64_t sessionLastWorked (std::string const& call, std::string const& band, std::string const& mode) const;
+  // POTA: remember the most recent CQ heard from each station.
+  void noteCq (DecodedInput const& d);
+  // True if this message is a CQ POTA, or (for other messages) the station's
+  // most recent CQ was CQ POTA.
+  bool isPotaStation (DecodedInput const& d) const;
+  // Shared automation dupe decision for a given latest worked time.
+  bool autoDupe (DecodedInput const& d, int64_t lastWorkedUtcSec, int64_t nowUtcSec) const;
+  // Manual double-click: fixed 24 h window; POTA stations never arm.
+  bool manualNeedsDupeArm (DecodedInput const& d, int64_t lastWorkedUtcSec, int64_t nowUtcSec) const;
   // Session-side dupe test using the configured window.
   bool isSessionDupe (std::string const& call, std::string const& band, std::string const& mode, int64_t nowUtcSec) const;
 
@@ -330,6 +339,7 @@ private:
   std::vector<QsoSlot> slots_;
   WorkedIndex sessionWorked_; // alpha4: base CALL|BAND|MODE -> last worked UTC (rolling window)
   int dupeWindowDays_ = 30;
+  std::map<std::string, bool> lastCqPota_; // exact call -> most recent CQ was CQ POTA
   struct NextPick {
     DecodedInput input;
     std::string call;

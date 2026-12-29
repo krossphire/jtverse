@@ -41,10 +41,18 @@ bool allDigits (std::string const& s)
 
 std::string normalizeCall (std::string const& call)
 {
+  // Exact call as decoded or logged: only upper-case, trim and strip hash
+  // brackets. K1ABC/P, K1ABC/QRP, VE3/K1ABC and K1ABC are different stations.
   std::string s = up (trim (call));
   if (s.size () >= 2 && s.front () == '<' && s.back () == '>') s = trim (s.substr (1, s.size () - 2));
   // Drop trailing punctuation sometimes attached to decoded calls.
   while (!s.empty () && (s.back () == ',' || s.back () == ';')) s.pop_back ();
+  return s;
+}
+
+std::string qrzBaseCall (std::string const& call)
+{
+  std::string s = normalizeCall (call);
   auto const slash = s.find ('/');
   if (slash != std::string::npos)
     {
@@ -55,6 +63,12 @@ std::string normalizeCall (std::string const& call)
       s = (right.size () >= left.size ()) ? right : left;
     }
   return s;
+}
+
+bool withinPotaGuard (int64_t workedUtcSec, int64_t nowUtcSec)
+{
+  if (workedUtcSec < 0) return false;
+  return nowUtcSec - workedUtcSec < kPotaGuardSeconds;
 }
 
 std::vector<int> dupeWindowChoices ()
