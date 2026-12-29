@@ -62,10 +62,7 @@ jobs:
             -DCMAKE_C_COMPILER=gcc \
             -DCMAKE_CXX_COMPILER=g++ \
             -DCMAKE_Fortran_COMPILER=gfortran \
-            -DCMAKE_Fortran_FLAGS="-fallow-argument-mismatch -femulated-tls" \
-            -DCMAKE_C_FLAGS="-femulated-tls" \
-            -DCMAKE_CXX_FLAGS="-femulated-tls" \
-            -DCMAKE_Fortran_FLAGS_RELEASE="-O3 -DNDEBUG -femulated-tls" \
+            -DCMAKE_Fortran_FLAGS="-fallow-argument-mismatch" \
             -DCMAKE_PREFIX_PATH="C:/hamlib;${UCRT_WIN}" \
             -DHamlib_INCLUDE_DIR="C:/hamlib/include" \
             -DHamlib_LIBRARY="C:/hamlib/lib/libhamlib.dll.a" \
