@@ -298,12 +298,10 @@ namespace omnijt
         {
           return {};
         }
-      shouldPrune = (m_txWavCounter % 50 == 0);
+      // G11: do not prune synchronously from recordTxWav on the GUI thread;
+      // rely on startup prune (mainwindow.cpp) and the manual menu action.
+      (void)shouldPrune;
     }
-    if (shouldPrune)
-      {
-        prune ();
-      }
     return pathStr;
   }
 

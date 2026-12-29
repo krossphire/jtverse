@@ -7,6 +7,7 @@
 #ifndef OMNIJT_LOG_QUEUE_HPP_
 #define OMNIJT_LOG_QUEUE_HPP_
 
+#include "Alpha4Common.hpp"
 #include "MultiQsoSequencer.hpp"
 
 #include <cstdint>
@@ -33,6 +34,23 @@ public:
   size_t pending () const { return queue_.size (); }
   CompletedQso const* front () const { return queue_.empty () ? nullptr : &queue_.front (); }
   void clear ();
+
+  // G10: inspect or drain all remaining completed live QSOs currently in the queue.
+  // Never includes in-progress QSOs (only CompletedQso items already enqueued).
+  std::vector<CompletedQso> peekPendingLive () const;
+  std::vector<CompletedQso> drainPendingLive ();
+
+  // G10: persist completed live QSOs to a silent pending file on close, and
+  // load them on next startup with deduplication against already-logged entries.
+  static bool savePendingLiveFile (std::string const& path,
+                                   std::vector<CompletedQso> const& qsos);
+  static std::vector<CompletedQso> loadPendingLiveFile (
+    std::string const& path,
+    std::unordered_set<std::string> const& existingDedupeKeys = {});
+  static std::vector<CompletedQso> loadPendingLiveFile (
+    std::string const& path,
+    WorkedIndex const& existingLog,
+    int64_t matchWindowSec = 120);
 
   // Format a single ADIF record preserving real QSO_DATE/TIME_ON/TIME_OFF.
   static std::string formatAdifRecord (CompletedQso const& qso,

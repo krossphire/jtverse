@@ -443,10 +443,41 @@ void MultiQsoSequencer::setMaxQsos (int maxQsos)
       clearSingle ();
     }
   maxQsos_ = next;
-  slots_.resize (static_cast<size_t> (maxQsos_));
-  for (int i = 0; i < maxQsos_; ++i)
+  // G4: lowering Max QSOs mid-QSO never drops active slots. Only grow if
+  // needed, or trim trailing empty/finished slots above the new limit.
+  if (slots_.size () < static_cast<size_t> (maxQsos_))
     {
-      slots_[static_cast<size_t> (i)].index = i;
+      slots_.resize (static_cast<size_t> (maxQsos_));
+    }
+  else
+    {
+      pruneExtraSlots ();
+    }
+  for (size_t i = 0; i < slots_.size (); ++i)
+    {
+      slots_[i].index = static_cast<int> (i);
+    }
+}
+
+bool MultiQsoSequencer::hasActiveSlots () const
+{
+  for (auto const& s : slots_)
+    {
+      if (!s.isEmpty () && s.step != QsoStep::Logged) return true;
+    }
+  return false;
+}
+
+void MultiQsoSequencer::pruneExtraSlots ()
+{
+  while (slots_.size () > static_cast<size_t> (maxQsos_)
+         && (slots_.back ().isEmpty () || slots_.back ().step == QsoStep::Logged))
+    {
+      // alpha10 review: lowered to 1 with a QSO still active in slot 1. Keep the
+      // trailing empty slots so slots_.size() > maxQsos_ keeps marking the drain,
+      // and the multi-QSO path keeps running until that QSO finishes.
+      if (maxQsos_ <= 1 && hasActiveSlots ()) break;
+      slots_.pop_back ();
     }
 }
 
@@ -459,6 +490,7 @@ void MultiQsoSequencer::reset ()
 {
   clearNext ();
   heldLogged_.clear ();
+  slots_.resize (static_cast<size_t> (maxQsos_));
   for (int i = 0; i < maxQsos_; ++i)
     {
       QsoSlot empty;
@@ -808,8 +840,9 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   PeriodResult result;
   for (auto const& d : decodes) noteCq (d);
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
-  bool const multi = maxQsos_ > 1 && !singleBridge_;
-  std::vector<bool> newlyPlaced (static_cast<size_t> (maxQsos_), false);
+  int const slotCount = static_cast<int> (slots_.size ());
+  bool const multi = (maxQsos_ > 1 || slotCount > 1) && !singleBridge_;
+  std::vector<bool> newlyPlaced (static_cast<size_t> (slotCount), false);
   if (multi)
     {
       setQueueContext (band, mode);
@@ -847,7 +880,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   if (multi)
     {
       promoteNext (nowUtcSec, &result);
-      for (int i = 0; i < maxQsos_; ++i)
+      for (int i = 0; i < slotCount; ++i)
         if (slots_[static_cast<size_t> (i)].fresh)
           { newlyPlaced[static_cast<size_t> (i)] = true; slots_[static_cast<size_t> (i)].fresh = false; }
       // Previously waiting callers get priority-ordered access along with new ones below.
@@ -855,7 +888,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   else promoteNext (nowUtcSec, &result);
 
   // Step 1: Advance existing active slots from decodes directed to myCall.
-  std::vector<bool> slotAdvanced (static_cast<size_t> (maxQsos_), false);
+  std::vector<bool> slotAdvanced (static_cast<size_t> (slotCount), false);
 
   for (auto const& d : decodes)
     {
@@ -863,7 +896,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       std::string from = stripBrackets (d.fromCall);
       if (from.empty ()) continue;
 
-      for (int i = 0; i < maxQsos_; ++i)
+      for (int i = 0; i < slotCount; ++i)
         {
           auto& s = slots_[static_cast<size_t> (i)];
           if (s.isEmpty () || s.step == QsoStep::Logged) continue;
@@ -948,15 +981,27 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
     }
 
   // Step 2: Increment tries on non-advancing slots; drop after maxTries_ tries.
-  for (int i = 0; i < maxQsos_; ++i)
+  for (int i = 0; i < slotCount; ++i)
     {
       auto& s = slots_[static_cast<size_t> (i)];
       if (s.isEmpty () || s.step == QsoStep::Logged) continue;
-      if (slotAdvanced[static_cast<size_t> (i)]) continue;
+      if (slotAdvanced[static_cast<size_t> (i)])
+        {
+          s.txPendingReply = false;
+          continue;
+        }
       if (s.paused) continue;   // alpha4: paused slots are not counted toward the retry limit
       if (multi && lateDecode_) continue;
       if (multi && newlyPlaced[static_cast<size_t> (i)]) continue;
       if (multi && operatorManual_ && s.pinned) continue; // operator decides when to drop a manual pick
+      if (multi && !singleBridge_)
+        {
+          // G2: only count retries on the slot's partner RX cycle and only if we actually
+          // transmitted to this slot since the last check.
+          if (txParity != s.txParity) continue;
+          if (!s.txPendingReply) continue;
+          s.txPendingReply = false;
+        }
 
       if (singleBridge_)
         {
@@ -1189,11 +1234,23 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           auto const& c = *candidates[candIdx].input;
           if (!c.neededDxcc) continue;
           if (isDupe (c, stripBrackets (c.fromCall), band, mode, nowUtcSec)) continue;
+          // G3: use the remembered caller's txParity and skip if it differs from locked parity.
+          int chosenTx = txParity;
+          for (auto const& w : waitingCallers_)
+            {
+              if (normalizeCall (w.input.fromCall) == normalizeCall (c.fromCall))
+                {
+                  chosenTx = w.txParity;
+                  break;
+                }
+            }
+          int const locked = this->MultiQsoSequencer::lockedTxParity ();
+          if (locked >= 0 && chosenTx != locked) continue;
           int bumpIdx = findBumpableSlot ();
           if (bumpIdx < 0) break;
           std::string const bumped = slots_[static_cast<size_t> (bumpIdx)].call;
           result.bumpedCalls.push_back (bumped);
-          fillSlot (slots_[static_cast<size_t> (bumpIdx)], c, txParity, nowUtcSec);
+          fillSlot (slots_[static_cast<size_t> (bumpIdx)], c, chosenTx, nowUtcSec);
           {
             SequencerEventInfo ev;
             ev.type = "bump";
@@ -1204,11 +1261,14 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
             ev.other = bumped;
             ev.message = slots_[static_cast<size_t> (bumpIdx)].nextTxMessage;
             ev.retries = slots_[static_cast<size_t> (bumpIdx)].tries;
-            ev.txParity = txParity;
+            ev.txParity = chosenTx;
             emitEvent (ev);
           }
         }
     }
+
+  // G4: once any extra slot above maxQsos_ is empty/finished, trim it.
+  pruneExtraSlots ();
 
   // If Run mode and at least one slot is empty, record the CQ message.
   // TODO(Phase 2 TX): CQ level follows Max QSOs (constant per-stream level).
@@ -1259,6 +1319,7 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
       if (!s.isEmpty () && normalizeCall (s.call) == normalizeCall (d.toCall))
         {
           s.transmitted = true;
+          s.txPendingReply = true;
           break;
         }
     }

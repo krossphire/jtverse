@@ -162,6 +162,7 @@ public slots:
   void readFromStdout();
   void p1ReadFromStdout();
   void setXIT(int n, Frequency base = 0u);
+  int pendingXIT(int txFreqHz) const;
   void setFreq4(int rxFreq, int txFreq);
   void msgAvgDecode2();
   void fastPick(int x0, int x1, int y);
@@ -1176,6 +1177,9 @@ private:
   void setupDiagnosticsUi ();
   void updateJtverseWindowTitle ();
   bool prepareMultiStreamTxWaveform ();
+  QString pendingLiveLogPath () const;
+  void replayPendingLiveLogFile ();
+  void indexMultiQsoAdifRecord (QString const& rec);
   void notifyTxBlockedByGate (omnijt::TxGateDecision decision);
   double m_multiStreamTargetPeakDbfs {-1.0};
   omnijt::TxGateState m_txGate; // dummyLoadTestMode is NEVER persisted; OFF at every launch

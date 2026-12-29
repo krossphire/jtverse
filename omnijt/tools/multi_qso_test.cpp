@@ -147,16 +147,20 @@ int main ()
       makeDecode ("K5PO F5BBB JN18", -12, 1300, "France", "EU", 7300.0),
     }, 0, 1735490100, "20m", "FT8");
     check (r1.qsoSlots[0].call == "F5BBB" && r1.qsoSlots[1].call == "G3AAA", "Both slots filled (furthest F5BBB first)");
+    // alpha10 (G2): a try counts only after we actually transmitted to the slot.
+    for (auto const& q : r1.qsoSlots) if (!q.nextTxMessage.empty ()) seq.noteMultiTransmission (q.nextTxMessage);
 
     // Try 2 (G3AAA silent, F5BBB advances)
     auto r2 = seq.processPeriod ({
       makeDecode ("K5PO F5BBB R-11", -12, 1300, "France", "EU", 7300.0),
     }, 0, 1735490130, "20m", "FT8");
     check (r2.qsoSlots[1].call == "G3AAA" && r2.qsoSlots[1].tries == 2, "G3AAA on try 2");
+    for (auto const& q : r2.qsoSlots) if (!q.nextTxMessage.empty ()) seq.noteMultiTransmission (q.nextTxMessage);
 
     // Try 3 (G3AAA still silent)
     auto r3 = seq.processPeriod ({}, 0, 1735490160, "20m", "FT8");
     check (r3.qsoSlots[1].call == "G3AAA" && r3.qsoSlots[1].tries == 3, "G3AAA on try 3");
+    for (auto const& q : r3.qsoSlots) if (!q.nextTxMessage.empty ()) seq.noteMultiTransmission (q.nextTxMessage);
 
     // Period 4: G3AAA silent after 3 tries -> dropped and refilled by I2CCC
     auto r4 = seq.processPeriod ({

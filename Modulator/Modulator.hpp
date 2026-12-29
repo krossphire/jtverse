@@ -92,6 +92,16 @@ private:
   unsigned m_isym0;
   int m_j0;
   double m_toneFrequency0;
+
+  // M1/M4: latched two-tone state (audio thread only, cleared in close()).
+  bool m_twoToneLatched {false};
+  int m_twoToneLoopLen {0};
+  // M3: raised-cosine fade-in on late multi-stream start, fade-out on two-tone stop.
+  unsigned m_lateStartFadeLen {0};
+  unsigned m_lateStartFadePos {0};
+  bool m_twoToneFadingOut {false};
+  unsigned m_twoToneFadeOutPos {0};
+  unsigned m_twoToneFadeOutLen {0};
 };
 
 #endif

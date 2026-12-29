@@ -6,6 +6,7 @@
 #ifndef OMNIJT_MULTI_QSO_SEQUENCER_HPP_
 #define OMNIJT_MULTI_QSO_SEQUENCER_HPP_
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -170,6 +171,7 @@ struct QsoSlot {
   bool paused = false;      // right-click Pause: holds the slot, no retry counting
   bool manualDupe = false;  // operator confirmed a dupe with a second double-click
   bool transmitted = false; // at least one on-air transmission for this slot
+  bool txPendingReply = false; // G2: transmitted since last own-cycle retry check
   bool fresh = false;       // promoted between decode periods; don't count a retry yet
 
   bool isEmpty () const { return step == QsoStep::Empty; }
@@ -280,6 +282,17 @@ public:
 
   void setMaxQsos (int maxQsos);
   int maxQsos () const { return maxQsos_; }
+  // G4: true if any slot (including extra draining slots above maxQsos_) is active.
+  bool hasActiveSlots () const;
+  void pruneExtraSlots ();
+  // alpha10 review: Max QSOs, or the slot count while extra slots above a lowered
+  // limit are still draining. Use for TX stream caps, the TX gate and path choice.
+  int effectiveMaxQsos () const
+  {
+    return std::max (maxQsos_, static_cast<int> (slots_.size ()));
+  }
+  // True while the multi-QSO path owns sequencing: Max QSOs 2-3, or draining after lowering to 1.
+  bool multiQsoPathActive () const { return effectiveMaxQsos () > 1; }
 
   void setMaxTries (int maxTries);
   int maxTries () const { return maxTries_; }

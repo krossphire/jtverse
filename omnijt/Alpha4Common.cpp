@@ -199,6 +199,7 @@ void WorkedIndex::note (std::string const& call, std::string const& band, std::s
   auto const k = key (call, band, mode);
   auto it = last_.find (k);
   if (it == last_.end () || utcSec > it->second) last_[k] = utcSec;
+  times_[k].push_back (utcSec);
 }
 
 int64_t WorkedIndex::lastWorked (std::string const& call, std::string const& band, std::string const& mode) const
@@ -212,6 +213,21 @@ int64_t WorkedIndex::dupeWorkedAt (std::string const& call, std::string const& b
 {
   int64_t const t = lastWorked (call, band, mode);
   return withinDupeWindow (t, nowUtcSec, windowDays) ? t : -1;
+}
+
+bool WorkedIndex::hasWorkedNear (std::string const& call, std::string const& band, std::string const& mode,
+                                 int64_t utcSec, int64_t windowSec) const
+{
+  if (utcSec <= 0) return false;
+  auto it = times_.find (key (call, band, mode));
+  if (it == times_.end ()) return false;
+  int64_t const w = windowSec < 0 ? 0 : windowSec;
+  for (int64_t t : it->second)
+    {
+      int64_t const diff = t >= utcSec ? (t - utcSec) : (utcSec - t);
+      if (diff <= w) return true;
+    }
+  return false;
 }
 
 int64_t adifUtc (std::string const& qsoDate, std::string const& time)

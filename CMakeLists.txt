@@ -68,7 +68,7 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 ## // Z
 # JTverse branding and safety constants (single source of truth for easy rename)
 set (OMNIJT_APP_NAME "JTverse" CACHE STRING "Application name (folder, ini, exe, title)")
-set (OMNIJT_VERSION "0.1.0-alpha8" CACHE STRING "JTverse version string")
+set (OMNIJT_VERSION "0.1.0-alpha10" CACHE STRING "JTverse version string")
 option (OMNIJT_RX_ONLY "Hard-disable all TX/PTT paths for RX-only test builds" ON)
 option (WSJT_ENABLE_OMNIRIG "Build OmniRig CAT support on Windows (requires OmniRig installed for dumpcpp)" OFF)
 

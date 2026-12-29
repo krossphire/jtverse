@@ -1,5 +1,7 @@
 #include "Modulator.hpp"
 #include "omnijt/DummyLoadBench.hpp"
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <qmath.h>
 #include <QDateTime>
@@ -103,6 +105,34 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
         }
     }
 
+  // M1/M4: latch two-tone state on the audio thread so GUI flag clears cannot
+  // switch an active modulator back to a 0 dBFS single tone.
+  if (m_tuning)
+    {
+      int const loopLen = omnijt::twoToneLoopSamples ();
+      m_twoToneLatched = (loopLen > 0);
+      m_twoToneLoopLen = m_twoToneLatched ? loopLen : 0;
+    }
+  else
+    {
+      m_twoToneLatched = false;
+      m_twoToneLoopLen = 0;
+    }
+  m_twoToneFadingOut = false;
+  m_twoToneFadeOutPos = 0;
+  m_twoToneFadeOutLen = 0;
+
+  // M3: on the multi-stream sentinel path (-4), apply a 10 ms raised-cosine
+  // fade-in when playback starts mid-waveform (m_ic > 0).
+  m_lateStartFadeLen = 0;
+  m_lateStartFadePos = 0;
+  if (!m_tuning
+      && m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5
+      && m_ic > 0)
+    {
+      m_lateStartFadeLen = std::max (1u, m_frameRate / 100u);
+    }
+
   initialize (QIODevice::ReadOnly, channel);
   Q_EMIT stateChanged ((m_state = (synchronize && m_silentFrames) ?
                         Synchronizing : Active));
@@ -122,8 +152,28 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
 
 void Modulator::tune (bool newState)
 {
-  m_tuning = newState;
-  if (!m_tuning) stop (true);
+  if (newState)
+    {
+      m_tuning = true;
+      int const loopLen = omnijt::twoToneLoopSamples ();
+      m_twoToneLatched = (loopLen > 0);
+      m_twoToneLoopLen = m_twoToneLatched ? loopLen : 0;
+      m_twoToneFadingOut = false;
+      m_twoToneFadeOutPos = 0;
+      m_twoToneFadeOutLen = 0;
+    }
+  else if (m_twoToneLatched && m_state != Idle)
+    {
+      // M3: fade out two-tone over ~10 ms before going idle instead of an abrupt cut.
+      m_twoToneFadingOut = true;
+      m_twoToneFadeOutPos = 0;
+      m_twoToneFadeOutLen = std::max (1u, m_frameRate / 100u);
+    }
+  else
+    {
+      m_tuning = false;
+      stop (true);
+    }
 }
 
 void Modulator::stop (bool quick)
@@ -149,6 +199,13 @@ void Modulator::close ()
     {
       Q_EMIT stateChanged ((m_state = Idle));
     }
+  m_twoToneLatched = false;
+  m_twoToneLoopLen = 0;
+  m_twoToneFadingOut = false;
+  m_twoToneFadeOutPos = 0;
+  m_twoToneFadeOutLen = 0;
+  m_lateStartFadeLen = 0;
+  m_lateStartFadePos = 0;
   AudioDevice::close ();
 }
 
@@ -323,11 +380,25 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
 
 //Here's where we transmit from a precomputed wave[] array:
           // alpha7: dummy-load two-tone bench signal, played through the Tune path.
-          if(m_tuning and omnijt::twoTonePlaybackActive ()) {
-            int const loopLen = omnijt::twoToneLoopSamples ();
+          // M1/M4: use latched audio-thread state; M3: optional fade-out on stop.
+          if(m_tuning and m_twoToneLatched) {
+            int const loopLen = m_twoToneLoopLen;
             constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
             qint64 const idx = (loopLen > 0 && m_ic >= 0) ? (m_ic % loopLen) : -1;
-            float const wf = (idx >= 0 && idx < kFoxWaveLen) ? foxcom_.wave[idx] : 0.0f;
+            float wf = (idx >= 0 && idx < kFoxWaveLen) ? foxcom_.wave[idx] : 0.0f;
+            if (m_twoToneFadingOut) {
+              if (m_twoToneFadeOutPos < m_twoToneFadeOutLen) {
+                double const phase = 0.5 * m_twoPi * static_cast<double> (m_twoToneFadeOutPos)
+                  / static_cast<double> (m_twoToneFadeOutLen);
+                double const gain = 0.5 * (1.0 + std::cos (phase));
+                wf = static_cast<float> (static_cast<double> (wf) * gain);
+                ++m_twoToneFadeOutPos;
+              } else {
+                wf = 0.0f;
+                m_amp = 0.0;
+                m_tuning = false;
+              }
+            }
             uint64_t ds = static_cast<uint64_t> (m_ditherState);
             sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
             m_ditherState = static_cast<quint64> (ds);
@@ -335,7 +406,14 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
             m_amp=32767.0;
             if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
               constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
-              float const wf = (m_ic >= 0 && m_ic < kFoxWaveLen) ? foxcom_.wave[m_ic] : 0.0f;
+              float wf = (m_ic >= 0 && m_ic < kFoxWaveLen) ? foxcom_.wave[m_ic] : 0.0f;
+              if (m_lateStartFadePos < m_lateStartFadeLen) {
+                double const phase = 0.5 * m_twoPi * static_cast<double> (m_lateStartFadePos)
+                  / static_cast<double> (m_lateStartFadeLen);
+                double const gain = 0.5 * (1.0 - std::cos (phase));
+                wf = static_cast<float> (static_cast<double> (wf) * gain);
+                ++m_lateStartFadePos;
+              }
               uint64_t ds = static_cast<uint64_t> (m_ditherState);
               sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
               m_ditherState = static_cast<quint64> (ds);

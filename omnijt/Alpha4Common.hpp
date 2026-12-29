@@ -104,10 +104,16 @@ public:
   // Latest worked time if it is inside the dupe window, else -1.
   int64_t dupeWorkedAt (std::string const& call, std::string const& band, std::string const& mode,
                         int64_t nowUtcSec, int windowDays) const;
-  void clear () { last_.clear (); }
+  // G10: true if any logged QSO for (call, band, mode) has timestamp within
+  // +/-windowSec of utcSec (so earlier/later QSOs with the same station do
+  // not wrongly suppress or allow a replay).
+  bool hasWorkedNear (std::string const& call, std::string const& band, std::string const& mode,
+                      int64_t utcSec, int64_t windowSec = 120) const;
+  void clear () { last_.clear (); times_.clear (); }
   size_t size () const { return last_.size (); }
 private:
   std::map<std::string, int64_t> last_;
+  std::map<std::string, std::vector<int64_t>> times_;
 };
 
 // Parse ADIF QSO_DATE (YYYYMMDD) + TIME_ON/TIME_OFF (HHMM or HHMMSS) to Unix UTC.

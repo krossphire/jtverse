@@ -164,6 +164,20 @@ namespace omnijt
 #endif
   }
 
+  int MultiStreamTx::computePendingXit (
+    int txFreqHz, bool splitMode, bool simplex, bool superFox,
+    bool vhfFeatures, std::string const& mode)
+  {
+    if (simplex || superFox) return 0;
+    if (splitMode && (!vhfFeatures
+                      || mode == "FT4" || mode == "FT2"
+                      || mode == "FT8" || mode == "FST4"))
+      {
+        return (txFreqHz / 500) * 500 - 1500;
+      }
+    return 0;
+  }
+
   std::vector<double> MultiStreamTx::defaultClusterOffsets (
     double baseFreqHz, int numStreams, TxMode mode, double customSpacingHz)
   {
@@ -173,11 +187,20 @@ namespace omnijt
       {
         spacing = (mode == TxMode::FT4) ? 100.0 : 60.0;
       }
+    // G12: keep the upper edge of the cluster within a safe SSB passband ceiling
+    // (2750 Hz). With Fake It split, baseFreqHz is in [1500, 2000), so nothing shifts.
+    constexpr double kClusterUpperCeilingHz = 2750.0;
+    double const span = spacing * static_cast<double> (n - 1);
+    double effectiveBase = baseFreqHz;
+    if (effectiveBase + span > kClusterUpperCeilingHz)
+      {
+        effectiveBase = std::max (200.0, kClusterUpperCeilingHz - span);
+      }
     std::vector<double> out;
     out.reserve (static_cast<std::size_t> (n));
     for (int i = 0; i < n; ++i)
       {
-        out.push_back (baseFreqHz + spacing * static_cast<double> (i));
+        out.push_back (effectiveBase + spacing * static_cast<double> (i));
       }
     return out;
   }

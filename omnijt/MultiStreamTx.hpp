@@ -126,6 +126,12 @@ namespace omnijt
     // Compile-time + runtime TX gate. Always false when OMNIJT_RX_ONLY is ON.
     static bool isTxAllowed (bool txUnlockSetting);
 
+    // Compute the XIT offset (Hz) that MainWindow::setXIT() will apply for a
+    // given TxFreq spinbox value, without touching the rig.
+    static int computePendingXit (
+      int txFreqHz, bool splitMode, bool simplex, bool superFox,
+      bool vhfFeatures, std::string const& mode);
+
     // Default tight-cluster audio offsets for N streams (1..3) starting at baseFreqHz.
     // FT8 default spacing: 60 Hz (Fox-like tight cluster); FT4 default spacing: 100 Hz.
     static std::vector<double> defaultClusterOffsets (

@@ -128,6 +128,7 @@ void MultiQsoSequencer::setQueueContext (std::string const& band, std::string co
       // Explicit manual picks from another band or mode must not be sent here.
       hasNext_ = false;
       moreNext_.clear ();
+      lastCqPota_.clear ();
     }
   queueBand_ = b;
   queueMode_ = m;
@@ -167,7 +168,11 @@ void MultiQsoSequencer::rememberCallers (std::vector<DecodedInput> const& decode
       auto updateManual = [&] (NextPick& n) {
         if (n.call != from || !calling) return;
         DecodedInput next = d;
-        if (next.grid.empty ()) next.grid = n.input.grid;
+        if (next.grid.empty ())
+          {
+            next.grid = n.input.grid;
+            if (next.distanceKm <= 0.0) next.distanceKm = n.input.distanceKm;
+          }
         n.input = next;
       };
       if (hasNext_) updateManual (nextStorage_);
@@ -194,7 +199,14 @@ void MultiQsoSequencer::rememberCallers (std::vector<DecodedInput> const& decode
         int const tx = rxPeriodParity == 0 ? 1 : 0;
         if (it != waitingCallers_.end ())
           {
-            it->input = d;
+            // G8: preserve previously learned grid and distance when a follow-up message has no grid.
+            DecodedInput updated = d;
+            if (updated.grid.empty ())
+              {
+                updated.grid = it->input.grid;
+                if (updated.distanceKm <= 0.0) updated.distanceKm = it->input.distanceKm;
+              }
+            it->input = updated;
             it->lastHeard = nowUtcSec;
             it->txParity = tx;
           }
@@ -326,10 +338,12 @@ ManualAddResult MultiQsoSequencer::manualAdd (DecodedInput const& d, int rxPerio
   if (call.empty () || call == normalizeCall (myCall_)) return res;
   if (maxQsos_ <= 1) return res;
 
+  // G9: update band/mode context before checking Next so stale picks from another
+  // band/mode are cleared first.
+  if (maxQsos_ > 1) setQueueContext (band, mode);
   if (hasNext_ && nextStorage_.call == call) { res.status = ManualAddStatus::AlreadyActive; return res; }
   for (auto const& n : moreNext_)
     if (n.call == call) { res.status = ManualAddStatus::AlreadyActive; return res; }
-  if (maxQsos_ > 1) setQueueContext (band, mode);
   for (auto const& s : slots_)
     {
       if (!s.isEmpty () && normalizeCall (s.call) == call)
@@ -457,7 +471,7 @@ ManualAddResult MultiQsoSequencer::manualAdd (DecodedInput const& d, int rxPerio
 
 bool MultiQsoSequencer::dropSlot (int index)
 {
-  if (index < 0 || index >= maxQsos_) return false;
+  if (index < 0 || index >= static_cast<int> (slots_.size ())) return false;
   auto& s = slots_[static_cast<size_t> (index)];
   if (s.isEmpty ()) return false;
   std::string const call = s.call;
@@ -470,7 +484,7 @@ bool MultiQsoSequencer::dropSlot (int index)
 
 bool MultiQsoSequencer::dropAndBackfill (int index, int64_t nowUtcSec, PeriodResult* released)
 {
-  if (index < 0 || index >= maxQsos_ || slots_[static_cast<size_t> (index)].isEmpty ()) return false;
+  if (index < 0 || index >= static_cast<int> (slots_.size ()) || slots_[static_cast<size_t> (index)].isEmpty ()) return false;
   auto const before = slots_[static_cast<size_t> (index)];
   if (!dropSlot (index)) return false;
   std::string const call = normalizeCall (before.call);
@@ -526,7 +540,7 @@ bool MultiQsoSequencer::noteExternalLog (std::string const& call, std::string co
 
 bool MultiQsoSequencer::togglePauseSlot (int index)
 {
-  if (index < 0 || index >= maxQsos_) return false;
+  if (index < 0 || index >= static_cast<int> (slots_.size ())) return false;
   auto& s = slots_[static_cast<size_t> (index)];
   if (s.isEmpty () || s.step == QsoStep::Logged) return false;
   s.paused = !s.paused;

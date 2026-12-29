@@ -434,7 +434,7 @@ bool MainWindow::jtverseDragFilter (QObject * object, QEvent * event)
 
 bool MainWindow::jtverseSingleAuto () const
 {
-  return m_multiQsoSequencer.maxQsos () <= 1
+  return !m_multiQsoSequencer.multiQsoPathActive ()
     && (m_mode == "FT8" || m_mode == "FT4")
     && (ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ())
     && !ui->cb_autoCallNext->isChecked ()   // stock Pounce locks onto the operator's call
@@ -616,7 +616,7 @@ void MainWindow::jtverseRunSingleAuto ()
 
 bool MainWindow::jtverseMultiOwns () const
 {
-  return m_multiQsoSequencer.maxQsos () > 1
+  return m_multiQsoSequencer.multiQsoPathActive ()
     && (m_mode == "FT8" || m_mode == "FT4")
     && m_specOp == SpecOp::NONE
     && (m_mqSession || m_multiQsoSequencer.hasMultiQsoWork ())
@@ -626,7 +626,7 @@ bool MainWindow::jtverseMultiOwns () const
 void MainWindow::jtverseSyncMultiUi (bool rebuildTx)
 {
   if (!jtverseMultiOwns ()) return;
-  int const maxQsos = std::min (m_multiQsoSequencer.maxQsos (), omnijt::MultiStreamTx::kMaxStreams);
+  int const maxQsos = std::min (m_multiQsoSequencer.effectiveMaxQsos (), omnijt::MultiStreamTx::kMaxStreams);
   if (rebuildTx)
     {
       std::vector<std::string> tx;
