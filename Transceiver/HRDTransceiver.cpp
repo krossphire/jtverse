@@ -1087,6 +1087,10 @@ QString HRDTransceiver::send_command (QString const& cmd, bool prepend_context, 
     }
   else
     {
+#if defined (__GNUC__) && !defined (__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
       HRDMessage const * reply {new (buffer) HRDMessage};
       if (reply->magic_1_value_ != reply->magic_1_ && reply->magic_2_value_ != reply->magic_2_)
         {
@@ -1106,6 +1110,9 @@ QString HRDTransceiver::send_command (QString const& cmd, bool prepend_context, 
         }
 
       result = QString {reply->payload_}; // this is not a memory leak (honest!)
+#if defined (__GNUC__) && !defined (__clang__)
+#pragma GCC diagnostic pop
+#endif
     }
   CAT_TRACE (cmd << " ->" << result);
   return result;

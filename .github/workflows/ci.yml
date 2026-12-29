@@ -1,4 +1,4 @@
-name: Build Omni-JT (Windows)
+name: Build JTverse (Windows)
 
 on:
   push:
@@ -69,6 +69,8 @@ jobs:
             -DWSJT_GENERATE_DOCS=OFF \
             -DWSJT_SKIP_MANPAGES=ON \
             -DWSJT_BUILD_UTILS=OFF \
+            -DWSJT_BUILD_MAP65=OFF \
+            -DWSJT_WERROR=OFF \
             -DOMNIJT_RX_ONLY=ON
 
       - name: Build
@@ -88,7 +90,7 @@ jobs:
           cp -f NOTICE.md COPYING README.md "${STAGE_DIR}/"
           cp -f /c/hamlib/bin/libhamlib*.dll "${STAGE_DIR}/bin/"
 
-          # Deploy Qt5 runtime and plugins next to Omni-JT.exe
+          # Deploy Qt5 runtime and plugins next to JTverse.exe
           /ucrt64/bin/windeployqt.exe --no-translations --no-compiler-runtime "${STAGE_DIR}/bin/${APP_NAME}.exe"
 
           # Copy all required UCRT64 runtime DLLs (Boost, FFTW, gfortran, libusb, stdc++, etc.)

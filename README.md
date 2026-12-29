@@ -1,21 +1,21 @@
-# Omni-JT (Unofficial Multi-QSO Fork of WSJT-Z)
+# JTverse (Unofficial Multi-QSO Fork of WSJT-Z)
 
-**Omni-JT** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.23, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding multi-QSO FT8/FT4 capability while preserving WSJT-Z's familiar workflow.
+**JTverse** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.23, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding multi-QSO FT8/FT4 capability while preserving WSJT-Z's familiar workflow.
 
 - **License:** GNU General Public License v3.0 (COPYING).
 - **Attribution:** Credits to **Joe Taylor, K1JT** and the **WSJT Development Group** (WSJT-X), and **SQ9FVE** (WSJT-Z). See NOTICE.md.
-- **Disclaimer:** Omni-JT is unofficial and is not affiliated with or endorsed by the WSJT-X Development Group or SQ9FVE / WSJT-Z.
+- **Disclaimer:** JTverse is unofficial and is not affiliated with or endorsed by the WSJT-X Development Group or SQ9FVE / WSJT-Z.
 - **Safety:** Early alpha builds are compiled with OMNIJT_RX_ONLY=1, which hard-disables all TX and PTT paths at compile time.
 
 ---
 
-## Omni-JT 0.1.0-alpha1 test build: settings import and station safety overrides
+## JTverse 0.1.0-alpha1 test build: settings import and station safety overrides
 
-Omni-JT keeps its own settings in its own folder (Omni-JT.ini under the Omni-JT application data folder) and never writes to the WSJT-X / WSJT-Z settings or log.
+JTverse keeps its own settings in its own folder (JTverse.ini under the JTverse application data folder) and never writes to the WSJT-X / WSJT-Z settings or log.
 
-On first launch (if Omni-JT.ini does not exist yet), and whenever you use **File > Re-import settings from WSJT-X/WSJT-Z...**, Omni-JT copies the upstream .ini read-only into Omni-JT.ini. Right after that copy, these **test-build safety overrides** are applied to Omni-JT.ini only:
+On first launch (if JTverse.ini does not exist yet), and whenever you use **File > Re-import settings from WSJT-X/WSJT-Z...**, JTverse copies the upstream .ini read-only into JTverse.ini. Right after that copy, these **test-build safety overrides** are applied to JTverse.ini only:
 
-| Setting (ini key, [Configuration]) | Imported from WSJT-Z | Omni-JT test build |
+| Setting (ini key, [Configuration]) | Imported from WSJT-Z | JTverse test build |
 |---|---|---|
 | Rig (Rig) | e.g. FlexRadio 6xxx | None (no CAT connection to SmartSDR CAT on 127.0.0.1:60000, no retuning, no Fake It split) |
 | PTT Method (PTTMethod) | e.g. CAT | VOX (never CAT / RTS / DTR) |
@@ -25,7 +25,7 @@ On first launch (if Omni-JT.ini does not exist yet), and whenever you use **File
 | UDP Server Port (UDPServerPort) | e.g. 2237 | 2238 |
 | Auto Log (AutoLog) | e.g. true | false |
 | PSK Reporter spotting (PSKReporter) | e.g. true | false |
-| Log | wsjtx_log.adi | read-only copy in the Omni-JT data folder, used for worked-before only |
+| Log | wsjtx_log.adi | read-only copy in the JTverse data folder, used for worked-before only |
 
 Saved alternate configurations under [MultiSettings/<name>] get the same overrides. The import dialog shows "Test-build safety overrides applied" with the list of changes, and the same is logged.
 

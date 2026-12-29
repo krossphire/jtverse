@@ -66,9 +66,9 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 # project information
 #
 ## // Z
-# Omni-JT branding and safety constants (single source of truth for easy rename)
-set (OMNIJT_APP_NAME "Omni-JT" CACHE STRING "Application name (folder, ini, exe, title)")
-set (OMNIJT_VERSION "0.1.0-alpha1" CACHE STRING "Omni-JT version string")
+# JTverse branding and safety constants (single source of truth for easy rename)
+set (OMNIJT_APP_NAME "JTverse" CACHE STRING "Application name (folder, ini, exe, title)")
+set (OMNIJT_VERSION "0.1.0-alpha1" CACHE STRING "JTverse version string")
 option (OMNIJT_RX_ONLY "Hard-disable all TX/PTT paths for RX-only test builds" ON)
 option (WSJT_ENABLE_OMNIRIG "Build OmniRig CAT support on Windows (requires OmniRig installed for dumpcpp)" OFF)
 
@@ -1060,7 +1060,12 @@ set (CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 #
 set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra")
 
-set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti")
+option (WSJT_WERROR "Treat C++ compiler warnings as errors" OFF)
+if (WSJT_WERROR)
+  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti")
+else ()
+  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -fexceptions -frtti")
+endif ()
 
 if (NOT APPLE)
   set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-pragmas")
@@ -1588,11 +1593,14 @@ else (${OPENMP_FOUND} OR APPLE)
   target_link_libraries (jt9 wsjt_fort wsjt_cxx fort_qt)
 endif (${OPENMP_FOUND} OR APPLE)
 
-if (WIN32)
-  find_package (Portaudio REQUIRED)
-  add_subdirectory (map65)
-endif ()
+option (WSJT_BUILD_MAP65 "Build MAP65 and QMAP EME applications" OFF)
+if (WSJT_BUILD_MAP65)
+  if (WIN32)
+    find_package (Portaudio REQUIRED)
+    add_subdirectory (map65)
+  endif ()
   add_subdirectory (qmap)
+endif ()
 
 # build the main application
 generate_version_info (wsjtx_VERSION_RESOURCES

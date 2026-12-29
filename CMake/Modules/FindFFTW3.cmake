@@ -64,14 +64,23 @@ foreach (_comp ${_components})
   endif (_comp STREQUAL "single")
 endforeach (_comp ${_components})
 
-# If using threads, we need to link against threaded libraries as well - except on Windows.
-if (NOT WIN32 AND _use_threads)
+# If using threads, link threaded libraries (on Windows, include if present as in MSYS2).
+if (_use_threads)
   set (_thread_libs)
   foreach (_lib ${_libraries})
-    list (APPEND _thread_libs ${_lib}_threads)
+    if (WIN32)
+      string (TOUPPER ${_lib}_threads _TLIB)
+      find_library (${_TLIB}_LIBRARY NAMES ${_lib}_threads ${_lib}_threads-3
+        HINTS ${FFTW3_ROOT_DIR} PATH_SUFFIXES lib)
+      if (${_TLIB}_LIBRARY)
+        list (APPEND _thread_libs ${_lib}_threads)
+      endif ()
+    else ()
+      list (APPEND _thread_libs ${_lib}_threads)
+    endif ()
   endforeach (_lib ${_libraries})
   set (_libraries ${_thread_libs} ${_libraries})
-endif (NOT WIN32 AND _use_threads)
+endif (_use_threads)
 
 # Keep a list of variable names that we need to pass on to
 # find_package_handle_standard_args().

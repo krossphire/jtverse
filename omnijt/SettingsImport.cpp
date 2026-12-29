@@ -99,12 +99,12 @@ namespace omnijt
       auto const r = applyTestBuildSafetyOverrides (destIni);
       if (!r.ok)
         {
-          qWarning ().noquote () << "Omni-JT: test-build safety overrides FAILED:" << r.error;
+          qWarning ().noquote () << OMNIJT_APP_NAME ": test-build safety overrides FAILED:" << r.error;
           return QStringLiteral ("WARNING: Test-build safety overrides FAILED:\n  %1\n\n"
-                                 "Check Settings > Radio before using Omni-JT.").arg (r.error);
+                                 "Check Settings > Radio before using " OMNIJT_APP_NAME ".").arg (r.error);
         }
-      qInfo ().noquote () << "Omni-JT: Test-build safety overrides applied to" << QDir::toNativeSeparators (destIni);
-      for (auto const& c : r.changes) qInfo ().noquote () << "Omni-JT:   " << c;
+      qInfo ().noquote () << OMNIJT_APP_NAME ": Test-build safety overrides applied to" << QDir::toNativeSeparators (destIni);
+      for (auto const& c : r.changes) qInfo ().noquote () << OMNIJT_APP_NAME ":   " << c;
       QString msg = QStringLiteral ("Test-build safety overrides applied\n\n") + safetyOverrideDescription ();
       if (!r.changes.isEmpty ())
         {
@@ -127,9 +127,10 @@ namespace omnijt
 
     struct Probe { char const * label; char const * subDir; char const * fileName; };
     static Probe const probes[] = {
-      {"WSJT-X / WSJT-Z", "WSJT-X", "WSJT-X.ini"},
-      {"WSJT-Z",          "WSJT-Z", "WSJT-Z.ini"},
-      {"WSJT-X Improved", "WSJT-X", "WSJT-X.ini"},
+      {"WSJT-X / WSJT-Z", "WSJT-X",  "WSJT-X.ini"},
+      {"WSJT-Z",          "WSJT-Z",  "WSJT-Z.ini"},
+      {"WSJT-X Improved", "WSJT-X",  "WSJT-X.ini"},
+      {"Omni-JT",         "Omni-JT", "Omni-JT.ini"},
     };
 
     QString const selfCanonical = QFileInfo {currentIniPath ()}.canonicalFilePath ();

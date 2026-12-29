@@ -16,7 +16,7 @@ if (APPLE OR WIN32)
     )
 
   # if a system Qt is used (e.g. installed in /usr/lib/), it will not be included in the installation
-  set (fixup_exe "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${CMAKE_PROJECT_NAME}${CMAKE_EXECUTABLE_SUFFIX}")
+  set (fixup_exe "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${OMNIJT_APP_NAME}${CMAKE_EXECUTABLE_SUFFIX}")
 
   #get_filename_component (hamlib_lib_dir ${Hamlib_LIBRARIES} PATH)
 
@@ -135,8 +135,10 @@ if (APPLE OR WIN32)
     get_filename_component (usb_lib_dir ${Usb_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${usb_lib_dir})
 
-    get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH)
-    list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin)
+    if (Portaudio_LIBRARY)
+      get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH)
+      list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin)
+    endif ()
 
     get_filename_component (fftw_lib_dir ${FFTW3F_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${fftw_lib_dir})

@@ -112,7 +112,7 @@ namespace omnijt
   QString safetyOverrideDescription ()
   {
     return QStringLiteral (
-      "Test-build safety overrides applied to the Omni-JT copy only:\n"
+      "Test-build safety overrides applied to the JTverse copy only:\n"
       "  - Rig = None (no CAT connection, no retuning, no Fake It split)\n"
       "  - PTT Method = VOX (never CAT / RTS / DTR)\n"
       "  - Audio output cleared if it was a DAX TX device (audio input unchanged)\n"
