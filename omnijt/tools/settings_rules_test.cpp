@@ -6,6 +6,7 @@
 #include "../MultiQsoSequencer.hpp"
 
 #include <cstdlib>
+#include <algorithm>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -314,6 +315,99 @@ int main ()
     t = join (types);
     check (t == "pick:W1AAA,retry:W1AAA,bump:P5BBB", "bump event (after an unanswered retry): " + t);
     check (reasons.size () == 3 && reasons[2] == "needed DXCC replaced W1AAA", "bump reason names the bumped call");
+  }
+
+  std::cout << "\nDupe gate (same call, band, mode, UTC day)\n";
+  {
+    // 2026-12-29 23:59:00 UTC = 1798588740? compute explicitly below.
+    auto utc = [] (int y, int mo, int d, int h, int mi) -> int64_t {
+      // days from civil (Howard Hinnant), UTC
+      y -= mo <= 2;
+      int64_t const era = (y >= 0 ? y : y - 399) / 400;
+      int64_t const yoe = y - era * 400;
+      int64_t const doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+      int64_t const doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+      int64_t const days = era * 146097 + doe - 719468;
+      return days * 86400 + h * 3600 + mi * 60;
+    };
+    int64_t const beforeMidnight = utc (2026, 12, 29, 23, 58);
+    int64_t const afterMidnight = utc (2026, 12, 30, 0, 3);
+
+    auto completeOne = [] (MultiQsoSequencer& seq, std::string const& call, int64_t t, std::string const& band) {
+      seq.processPeriod ({mk ("K5PO " + call + " FN31")}, 0, t, band, "FT8");
+      seq.processPeriod ({mk ("K5PO " + call + " -10")}, 0, t + 30, band, "FT8");
+      return seq.processPeriod ({mk ("K5PO " + call + " RR73")}, 0, t + 60, band, "FT8");
+    };
+    auto setup = [] (MultiQsoSequencer& seq) {
+      seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+      seq.setMode (SequencerMode::Run);
+    };
+
+    // Run: completed this session, same call answers again the same UTC day -> not picked.
+    {
+      MultiQsoSequencer seq (2);
+      setup (seq);
+      auto rc = completeOne (seq, "W1AAA", beforeMidnight - 600, "20m");
+      check (rc.completed.size () == 1 && rc.completed[0].call == "W1AAA", "Run: W1AAA completed this session");
+      auto r = seq.processPeriod ({mk ("K5PO W1AAA FN31", -1, 15000), mk ("K5PO W2BBB FN31")}, 0, beforeMidnight, "20m", "FT8");
+      auto c = calls (r);
+      check (std::find (c.begin (), c.end (), "W1AAA") == c.end (), "Run: session dupe W1AAA not picked again the same UTC day");
+      check (c[0] == "W2BBB" || c[1] == "W2BBB", "Run: other caller W2BBB still picked");
+    }
+    // Run: same call after UTC midnight is not a dupe.
+    {
+      MultiQsoSequencer seq (2);
+      setup (seq);
+      completeOne (seq, "W1AAA", beforeMidnight - 600, "20m");
+      auto r = seq.processPeriod ({mk ("K5PO W1AAA FN31")}, 0, afterMidnight, "20m", "FT8");
+      check (calls (r)[0] == "W1AAA", "Run: W1AAA worked before UTC midnight can be picked after midnight");
+    }
+    // Run: same call same day but different band is not a dupe.
+    {
+      MultiQsoSequencer seq (2);
+      setup (seq);
+      completeOne (seq, "W1AAA", beforeMidnight - 600, "20m");
+      auto r = seq.processPeriod ({mk ("K5PO W1AAA FN31")}, 0, beforeMidnight, "40m", "FT8");
+      check (calls (r)[0] == "W1AAA", "Run: W1AAA worked on 20m is not a dupe on 40m");
+    }
+    // Run: imported-log dupe today is skipped even when it is a needed DXCC, and cannot bump in.
+    {
+      MultiQsoSequencer seq (1);
+      setup (seq);
+      seq.processPeriod ({mk ("K5PO W2BBB FN31")}, 0, beforeMidnight - 300, "20m", "FT8");
+      auto dupe = mk ("K5PO P5DUP PM29", -1, 15000); dupe.neededDxcc = true; dupe.dupeOnBandMode = true;
+      auto r = seq.processPeriod ({dupe}, 0, beforeMidnight, "20m", "FT8");
+      check (calls (r)[0] == "W2BBB" && r.bumpedCalls.empty (), "Run: needed-DXCC dupe cannot bump a slot in progress");
+      MultiQsoSequencer s2 (1);
+      setup (s2);
+      auto r2 = s2.processPeriod ({dupe, mk ("K5PO W3CCC FN31")}, 0, beforeMidnight, "20m", "FT8");
+      check (calls (r2)[0] == "W3CCC", "Run: needed-DXCC dupe is not picked into an empty slot");
+    }
+    // Hunt: imported-log dupe (worked today) skipped; CQ from a station worked yesterday is allowed.
+    {
+      MultiQsoSequencer seq (2);
+      seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+      seq.setMode (SequencerMode::Hunt);
+      auto d1 = mk ("CQ W1AAA FN31", -1, 15000); d1.dupeOnBandMode = true;
+      auto d2 = mk ("CQ W2BBB FN31");   // worked on a previous UTC day: flag false
+      auto r = seq.processPeriod ({d1, d2}, 0, beforeMidnight, "20m", "FT8");
+      auto c = calls (r);
+      check (std::find (c.begin (), c.end (), "W1AAA") == c.end (), "Hunt: log dupe today skipped");
+      check (c[0] == "W2BBB", "Hunt: station worked on a previous UTC day is allowed");
+    }
+    // Hunt: session completion counts immediately.
+    {
+      MultiQsoSequencer seq (1);
+      seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+      seq.setMode (SequencerMode::Hunt);
+      seq.processPeriod ({mk ("CQ W1AAA FN31")}, 0, beforeMidnight - 600, "20m", "FT8");
+      seq.processPeriod ({mk ("K5PO W1AAA -10")}, 0, beforeMidnight - 570, "20m", "FT8");
+      seq.processPeriod ({mk ("K5PO W1AAA RR73")}, 0, beforeMidnight - 540, "20m", "FT8");
+      auto r = seq.processPeriod ({mk ("CQ W1AAA FN31")}, 0, beforeMidnight, "20m", "FT8");
+      check (calls (r)[0].empty (), "Hunt: station completed this session not picked again the same UTC day");
+      auto r2 = seq.processPeriod ({mk ("CQ W1AAA FN31")}, 0, afterMidnight, "20m", "FT8");
+      check (calls (r2)[0] == "W1AAA", "Hunt: same station allowed after UTC midnight");
+    }
   }
 
   std::cout << "\nSummary: " << g_passed << " passed, " << g_failed << " failed\n";

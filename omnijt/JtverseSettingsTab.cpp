@@ -104,6 +104,21 @@ namespace omnijt
     // ---- Priorities ----
     auto * pr = new QGroupBox (tr ("Priorities (apply to all QSOs, Auto CQ and Auto Call)"), body);
     auto * prLay = new QVBoxLayout (pr);
+    m_dupeSkip = new QListWidget (pr);
+    m_dupeSkip->setFocusPolicy (Qt::NoFocus);
+    m_dupeSkip->setSelectionMode (QAbstractItemView::NoSelection);
+    m_dupeSkip->setVerticalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
+    m_dupeSkip->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
+    m_dupeSkip->setFixedHeight (28);
+    {
+      auto * item = new QListWidgetItem (tr ("Skip stations already worked today on this band and mode (UTC day, always on)"), m_dupeSkip);
+      item->setFlags (Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+      item->setCheckState (Qt::Checked);
+      item->setToolTip (tr ("Always on: a station already worked today (UTC day) on this band and mode is never picked or bumped in, whether it is in your imported log or was worked earlier in this session. The same station worked on a previous UTC day is not a dupe."));
+    }
+    m_dupeSkip->setEnabled (false);   // greyed, cannot be unticked
+    m_dupeSkip->setToolTip (tr ("Always on: dupes are skipped before any priority rule is applied."));
+    prLay->addWidget (m_dupeSkip);
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
     m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
     prLay->addWidget (m_alwaysDxcc);
@@ -290,8 +305,6 @@ namespace omnijt
     };
     addAlwaysOn (tr ("Honor directed CQs (always on)"),
                  tr ("Always on: a directed CQ such as CQ EU or CQ DX is only answered when it is meant for you."));
-    addAlwaysOn (tr ("Skip dupes on band and mode (always on)"),
-                 tr ("Always on: a station already worked on this band and mode is not picked again."));
     updateRuleButtons ();
   }
 

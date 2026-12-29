@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
+#include <cstdio>
 #include <sstream>
 
 namespace omnijt {
@@ -474,9 +476,10 @@ std::string MultiQsoSequencer::stripBrackets (std::string const& s)
 
 std::string MultiQsoSequencer::makeWorkedKey (std::string const& call,
                                               std::string const& band,
-                                              std::string const& mode)
+                                              std::string const& mode,
+                                              std::string const& utcDay)
 {
-  return toUpper (call) + "|" + toUpper (band) + "|" + toUpper (mode);
+  return toUpper (call) + "|" + toUpper (band) + "|" + toUpper (mode) + "|" + utcDay;
 }
 
 bool MultiQsoSequencer::isCallActive (std::string const& call) const
@@ -672,6 +675,32 @@ void MultiQsoSequencer::fillSlot (QsoSlot& slot,
     }
 }
 
+namespace {
+// UTC calendar day of a Unix time, as YYYYMMDD.
+std::string utcDayOf (int64_t utcSec)
+{
+  std::time_t t = static_cast<std::time_t> (utcSec);
+  std::tm tmv {};
+#if defined (_WIN32)
+  gmtime_s (&tmv, &t);
+#else
+  gmtime_r (&t, &tmv);
+#endif
+  char buf[16];
+  std::snprintf (buf, sizeof (buf), "%04d%02d%02d", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
+  return std::string (buf);
+}
+} // namespace
+
+bool MultiQsoSequencer::isDupe (DecodedInput const& d, std::string const& from,
+                               std::string const& band, std::string const& mode,
+                               int64_t nowUtcSec) const
+{
+  // Dupe = same call, same band, same mode, same UTC day.
+  if (d.dupeOnBandMode) return true; // imported log, filtered to today's UTC day by the caller
+  return sessionWorked_.count (makeWorkedKey (from, band, mode, utcDayOf (nowUtcSec))) > 0;
+}
+
 int MultiQsoSequencer::findBumpableSlot () const
 {
   // May bump the least-advanced slot that is pre-report (Grid or Report),
@@ -784,7 +813,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.timeOnUtcSec = s.timeOnUtcSec;
               q.timeOffUtcSec = nowUtcSec;
               result.completed.push_back (q);
-              sessionWorked_.insert (makeWorkedKey (s.call, band, mode));
+              sessionWorked_.insert (makeWorkedKey (s.call, band, mode, utcDayOf (nowUtcSec)));
               SequencerEventInfo ev;
               ev.type = "complete";
               ev.slot = i;
@@ -866,9 +895,12 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       auto const& d = decodes[idx];
       std::string from = stripBrackets (d.fromCall);
       if (from.empty () || from == myCall_) continue;
-      if (d.dupeOnBandMode) continue;
+      // Hard dupe gate, before any priority scoring, for both Run and Hunt:
+      // worked on this band and mode per the imported log, or completed
+      // earlier in this session (kept in memory). Dupes never enter the
+      // candidate list, so they can neither be picked nor bumped in.
+      if (isDupe (d, from, band, mode, nowUtcSec)) continue;
       if (isCallActive (from)) continue;
-      if (sessionWorked_.count (makeWorkedKey (from, band, mode)) > 0) continue;
       if (priority_.blocklist.count (from) > 0) continue;
       if (!seenInPeriod.insert (from).second) continue;
 
@@ -926,6 +958,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         {
           auto const& c = *candidates[candIdx].input;
           if (!c.neededDxcc) continue;
+          if (isDupe (c, stripBrackets (c.fromCall), band, mode, nowUtcSec)) continue;
           int bumpIdx = findBumpableSlot ();
           if (bumpIdx < 0) break;
           std::string const bumped = slots_[static_cast<size_t> (bumpIdx)].call;
@@ -961,6 +994,8 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
+  // SteadySnr compares against the immediately preceding period only.
+  lastSnr_.clear ();
   for (auto const& d : decodes)
     {
       std::string const from = stripBrackets (d.fromCall);

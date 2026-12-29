@@ -16500,6 +16500,13 @@ void MainWindow::setupMultiQsoUi ()
 
 namespace {
 
+QString mqPlainCall (QString call)
+{
+  call = call.trimmed ().toUpper ();
+  if (call.startsWith ('<') && call.endsWith ('>')) call = call.mid (1, call.size () - 2);
+  return call;
+}
+
 QString mqBaseCall (QString call)
 {
   call = call.trimmed ().toUpper ();
@@ -16562,7 +16569,16 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
   in.neededDxcc = !countryB4 && !looked_up.entity_name.isEmpty ();
   in.neededDxccOnBand = !countryB4Band && !looked_up.entity_name.isEmpty ();
   in.newCall = !callB4;
-  in.dupeOnBandMode = callB4Band;
+  // Dupe = same call, same band, same mode, same UTC day (imported log).
+  // Session QSOs completed today are tracked in memory by the sequencer.
+  refreshMultiQsoLogIndex ();
+  {
+    QString const bandNow = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
+    QString const today = QDateTime::currentDateTimeUtc ().toString (QStringLiteral ("yyyyMMdd"));
+    QString const key = mqPlainCall (fromCall) + QLatin1Char ('|') + bandNow.trimmed ().toUpper ()
+        + QLatin1Char ('|') + m_mode.trimmed ().toUpper () + QLatin1Char ('|') + today;
+    in.dupeOnBandMode = m_mqWorkedToday.contains (key);
+  }
 
   // alpha3 priority enrichment
   bool const knownEntity = !looked_up.entity_name.isEmpty ();
@@ -16895,6 +16911,7 @@ void MainWindow::refreshMultiQsoLogIndex ()
   if (m_mqLogIndexValid && stamp == m_mqLogIndexStamp) return;
   m_mqWorkedPrefixes.clear ();
   m_mqWorkedStates.clear ();
+  m_mqWorkedToday.clear ();
   QFile f (m_logBook.path ());
   if (f.open (QIODevice::ReadOnly | QIODevice::Text))
     {
@@ -16911,6 +16928,14 @@ void MainWindow::refreshMultiQsoLogIndex ()
             {
               if (state.isEmpty ()) state = jtverseStateForCall (mqBaseCall (call));
               if (!state.isEmpty ()) m_mqWorkedStates.insert (state);
+            }
+          QString const day = mqAdifField (rec, QStringLiteral ("qso_date"));
+          QString const band = mqAdifField (rec, QStringLiteral ("band")).toUpper ();
+          QString const mode = mqAdifField (rec, QStringLiteral ("mode")).toUpper ();
+          if (day.size () == 8)
+            {
+              m_mqWorkedToday.insert (mqPlainCall (call) + QLatin1Char ('|') + band.trimmed ()
+                                      + QLatin1Char ('|') + mode.trimmed () + QLatin1Char ('|') + day);
             }
         }
     }

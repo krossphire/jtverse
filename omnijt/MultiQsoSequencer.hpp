@@ -120,6 +120,8 @@ struct DecodedInput {
   bool neededDxcc = false;
   bool neededDxccOnBand = false;
   bool newCall = false;
+  // Worked earlier on the same UTC day, same band and mode, per the imported
+  // log. A QSO on a previous UTC day is not a dupe.
   bool dupeOnBandMode = false;
 
   // alpha3 enrichment (filled by the Qt layer from LogBook / cty.dat /
@@ -268,7 +270,7 @@ private:
   PriorityConfig priority_ = PriorityConfig::defaults ();
 
   std::vector<QsoSlot> slots_;
-  std::unordered_set<std::string> sessionWorked_; // key: CALL|BAND|MODE
+  std::unordered_set<std::string> sessionWorked_; // key: CALL|BAND|MODE|YYYYMMDD (UTC)
   std::map<std::string, int> lastSnr_;            // call -> SNR in an earlier period
   SequencerEventCallback eventCb_;
 
@@ -278,9 +280,15 @@ private:
   static std::string stripBrackets (std::string const& s);
   static std::string makeWorkedKey (std::string const& call,
                                     std::string const& band,
-                                    std::string const& mode);
+                                    std::string const& mode,
+                                    std::string const& utcDay = std::string ());
 
   bool isCallActive (std::string const& call) const;
+  // True if the station was worked on this band and mode (imported log flag
+  // or a QSO completed earlier in this session).
+  bool isDupe (DecodedInput const& d, std::string const& from,
+               std::string const& band, std::string const& mode,
+               int64_t nowUtcSec) const;
   void fillSlot (QsoSlot& slot,
                  DecodedInput const& c,
                  int txParity,

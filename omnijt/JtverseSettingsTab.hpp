@@ -63,6 +63,7 @@ namespace omnijt
     QCheckBox * m_simulate {nullptr};
     QCheckBox * m_simUdp {nullptr};
 
+    QListWidget * m_dupeSkip {nullptr};
     QCheckBox * m_alwaysDxcc {nullptr};
     QListWidget * m_rules {nullptr};
     QPushButton * m_up {nullptr};

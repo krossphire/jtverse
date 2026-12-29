@@ -1190,6 +1190,7 @@ private:
   omnijt::JtverseSettingsTab * m_jtverseTab {nullptr};
   QSet<QString> m_mqWorkedPrefixes;
   QSet<QString> m_mqWorkedStates;
+  QSet<QString> m_mqWorkedToday;   // CALL|BAND|MODE|YYYYMMDD (UTC) from the imported log
   QDateTime m_mqLogIndexStamp;
   bool m_mqLogIndexValid {false};
   bool m_mqStateDbAvailable {false};
