@@ -617,6 +617,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   ui->tuneButton->setText (tr ("Tune (RX-only)"));
   ui->tuneButton->setToolTip (tr ("TX and PTT are hard-disabled in this RX-only test build."));
 #endif
+  setupMultiQsoUi ();
 
   // Closedown.
   connect (ui->actionExit, &QAction::triggered, this, &QMainWindow::close);
@@ -1794,6 +1795,11 @@ void MainWindow::writeSettings()
   m_settings->setValue ("infoMessageShown12-2024", m_infoMessageShown);
 
   m_settings->setValue( "tx1State",  ui->tx1->isEnabled());
+  m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
+  m_settings->setValue ("MultiQSO/SimSendUdpLog", m_simSendUdpLog);
+  m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
+  m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
+  if (m_simMultiQsoCheck) m_settings->setValue ("MultiQSO/Simulate", m_simMultiQsoCheck->isChecked ());
   m_settings->endGroup();
 }
 
@@ -2038,6 +2044,17 @@ void MainWindow::readSettings()
   m_infoMessageShown = m_settings->value("infoMessageShown12-2024", false).toBool();
   ui->cb_ignoreCQTarget->setCurrentIndex(m_settings->value("ignoreCQTargetIndex", 0).toInt());
   ui->tx1->setEnabled(m_settings->value("tx1State", true).toBool());
+  {
+    int maxQ = qBound (1, m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
+    m_simSendUdpLog = m_settings->value ("MultiQSO/SimSendUdpLog", false).toBool ();
+    auto pcfg = omnijt::PriorityConfig::deserialize (m_settings->value ("MultiQSO/PriorityRules").toString ().toStdString ());
+    pcfg.alwaysPrioritizeNeededDxcc = m_settings->value ("MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
+    m_multiQsoSequencer.setPriorityConfig (pcfg);
+    if (m_maxQsosCombo) m_maxQsosCombo->setCurrentIndex (maxQ - 1);
+    m_multiQsoSequencer.setMaxQsos (maxQ);
+    if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (maxQ);
+    if (m_simMultiQsoCheck) m_simMultiQsoCheck->setChecked (m_settings->value ("MultiQSO/Simulate", false).toBool ());
+  }
   m_unfilteredViewGeometry = m_settings->value("rawViewGeometry").toByteArray();
   m_pskReporterViewGeometry = m_settings->value("pskViewGeometry").toByteArray();
   auto showRawView =m_settings->value("rawViewDisplayed", false).toBool();
@@ -5033,6 +5050,7 @@ void MainWindow::to_jt9(qint32 n, qint32 istart, qint32 idone)
 
 void MainWindow::decodeDone ()
 {
+  runMultiQsoPeriod ();
   if(m_mode=="Q65") m_wideGraph->drawRed(0,0);
   if ("FST4W" == m_mode)
     {
@@ -6167,6 +6185,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
         if(m_mode=="FT8" or m_mode=="FT4" or m_mode=="FT2" or m_mode=="Q65"
            or m_mode=="JT4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="FST4") {
           auto_sequence (decodedtext, 25, 50);
+        }
+        if (m_mode == "FT8" || m_mode == "FT4") {
+          collectMultiQsoDecode (decodedtext);
         }
 
 // find and extract any report for myCall, but save in m_rptRcvd only if it's from DXcall
@@ -16362,3 +16383,257 @@ void MainWindow::execCmd(QString cmd) {
 }
 
 
+
+
+// ============================================================================
+// JTverse Multi-QSO UI & Sequencer Wiring (GPL-3, derived from WSJT-X/WSJT-Z)
+// ============================================================================
+
+void MainWindow::setupMultiQsoUi ()
+{
+  auto * maxLabel = new QLabel (tr ("Max QSOs:"), this);
+  maxLabel->setToolTip (tr ("Simultaneous FT8/FT4 QSO slots (1 = stock WSJT-Z behavior)"));
+
+  m_maxQsosCombo = new QComboBox (this);
+  m_maxQsosCombo->addItem (QStringLiteral ("1"), 1);
+  m_maxQsosCombo->addItem (QStringLiteral ("2"), 2);
+  m_maxQsosCombo->addItem (QStringLiteral ("3"), 3);
+  m_maxQsosCombo->setCurrentIndex (0);
+  m_maxQsosCombo->setMaximumWidth (46);
+  m_maxQsosCombo->setToolTip (tr ("Maximum simultaneous FT8/FT4 QSOs (1 = stock)"));
+
+  ui->L_Buttons->addWidget (maxLabel);
+  ui->L_Buttons->addWidget (m_maxQsosCombo);
+
+#if OMNIJT_RX_ONLY
+  m_simMultiQsoCheck = new QCheckBox (tr ("Sim"), this);
+  m_simMultiQsoCheck->setToolTip (tr (
+    "RX-only live simulation: drive the Multi-QSO sequencer from live band decodes "
+    "without transmitting. With Auto CQ, live CQs simulate callers answering your CQ; "
+    "with Auto Call, runs Hunt mode against live CQs."));
+  ui->L_Buttons->addWidget (m_simMultiQsoCheck);
+#endif
+
+  m_multiQsoStrip = new omnijt::MultiQsoSlotStrip (this);
+  m_multiQsoStrip->setUseMiles (m_config.miles ());
+  m_multiQsoStrip->setSimulated (true);
+  ui->gridLayout_15->addWidget (m_multiQsoStrip, 2, 0);
+
+  connect (m_maxQsosCombo, QOverload<int>::of (&QComboBox::currentIndexChanged), this,
+           [this] (int idx) {
+             int n = qBound (1, idx + 1, 3);
+             m_multiQsoSequencer.setMaxQsos (n);
+             if (m_multiQsoStrip)
+               {
+                 m_multiQsoStrip->setSlotCount (n);
+                 m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+               }
+             if (n == 1)
+               {
+                 m_pendingMultiQsoDecodes.clear ();
+                 m_multiQsoSequencer.reset ();
+               }
+           });
+
+  if (m_simMultiQsoCheck)
+    {
+      connect (m_simMultiQsoCheck, &QCheckBox::toggled, this, [this] (bool checked) {
+        if (!checked)
+          {
+            m_pendingMultiQsoDecodes.clear ();
+            m_multiQsoSequencer.reset ();
+            if (m_multiQsoStrip) m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+          }
+      });
+    }
+
+  m_multiQsoLogTimer.setInterval (250);
+  connect (&m_multiQsoLogTimer, &QTimer::timeout, this, &MainWindow::drainMultiQsoLogQueue);
+  m_multiQsoLogTimer.start ();
+}
+
+void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
+{
+  if (m_multiQsoSequencer.maxQsos () <= 1) return;
+  bool const simActive = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
+  bool const autoActive = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
+  if (!simActive && !autoActive) return;
+
+  // Extract message text after the fixed decoder columns
+  QString msgText = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
+  if (msgText.isEmpty ()) return;
+
+  omnijt::DecodedInput in;
+  if (!omnijt::parseFt8Message (msgText.toStdString (), in)) return;
+
+  in.snr = dt.snr ();
+  in.freqHz = dt.frequencyOffset ();
+  unsigned const secOfDay = dt.timeInSeconds ();
+  int const periodSec = (m_mode == "FT4") ? 8 : 15;
+  int const parity = (m_mode == "FT4")
+                       ? (static_cast<int> ((secOfDay * 2) / 15) % 2)
+                       : (static_cast<int> (secOfDay / periodSec) % 2);
+  in.periodParity = parity;
+  m_lastMultiQsoRxParity = parity;
+
+  QString const fromCall = QString::fromStdString (in.fromCall);
+  QString const grid = QString::fromStdString (in.grid);
+
+  auto const looked_up = m_logBook.countries ()->lookup (fromCall);
+  in.country = looked_up.entity_name.toStdString ();
+  in.continent = AD1CCty::continent (looked_up.continent);
+
+  bool callB4 = false, countryB4 = false, gridB4 = false, contB4 = false, cqzB4 = false, ituzB4 = false;
+  bool callB4Band = false, countryB4Band = false, gridB4Band = false, contB4Band = false, cqzB4Band = false, ituzB4Band = false;
+  m_logBook.match (fromCall, m_mode, grid, looked_up, callB4, countryB4, gridB4, contB4, cqzB4, ituzB4);
+  m_logBook.match (fromCall, m_mode, grid, looked_up, callB4Band, countryB4Band, gridB4Band, contB4Band, cqzB4Band, ituzB4Band, m_currentBand);
+
+  in.neededDxcc = !countryB4 && !looked_up.entity_name.isEmpty ();
+  in.neededDxccOnBand = !countryB4Band && !looked_up.entity_name.isEmpty ();
+  in.newCall = !callB4;
+  in.dupeOnBandMode = callB4Band;
+
+  if (!grid.isEmpty () && !m_config.my_grid ().isEmpty ())
+    {
+      double utch = 0.0;
+      int nAz = 0, nEl = 0, nDmiles = 0, nDkm = 0, nHotAz = 0, nHotABetter = 0;
+      QByteArray myG = (m_config.my_grid () + "      ").left (6).toLatin1 ();
+      QByteArray hisG = (grid + "      ").left (6).toLatin1 ();
+      azdist_ (myG.data (), hisG.data (), &utch, &nAz, &nEl, &nDmiles, &nDkm, &nHotAz, &nHotABetter, 6, 6);
+      if (nDkm > 0) in.distanceKm = static_cast<double> (nDkm);
+    }
+
+  m_pendingMultiQsoDecodes.push_back (std::move (in));
+}
+
+void MainWindow::runMultiQsoPeriod ()
+{
+  if (m_multiQsoSequencer.maxQsos () <= 1) return;
+  if (m_mode != "FT8" && m_mode != "FT4") return;
+
+  bool const simChecked = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
+  bool const autoCq = ui->cbAutoCQ->isChecked ();
+  bool const autoCall = ui->cbAutoCall->isChecked ();
+  if (!simChecked && !autoCq && !autoCall) return;
+
+  QString const myCall = m_config.my_callsign ().trimmed ();
+  QString const myGrid = m_config.my_grid ().trimmed ();
+  auto const myCty = m_logBook.countries ()->lookup (myCall);
+  std::string const myCont = AD1CCty::continent (myCty.continent);
+  std::string const myCountry = myCty.entity_name.isEmpty () ? "United States" : myCty.entity_name.toStdString ();
+  m_multiQsoSequencer.setMyStation (myCall.toStdString (), myGrid.toStdString (), myCont, myCountry);
+
+  bool const huntMode = autoCall && !autoCq;
+  m_multiQsoSequencer.setMode (huntMode ? omnijt::SequencerMode::Hunt : omnijt::SequencerMode::Run);
+
+  std::vector<omnijt::DecodedInput> feed = std::move (m_pendingMultiQsoDecodes);
+  m_pendingMultiQsoDecodes.clear ();
+
+#if OMNIJT_RX_ONLY
+  // In RX-only Sim + Run (Auto CQ) mode, nobody on the live band is answering
+  // our non-transmitted CQ. If no real decodes are addressed to myCall, treat
+  // live CQing stations on the band as simulated callers answering our CQ so
+  // the operator can watch priority stacking, retries, and bumping live.
+  if (simChecked && !huntMode && !myCall.isEmpty ())
+    {
+      std::string const myCallUpper = myCall.toUpper ().toStdString ();
+      bool hasRealCaller = false;
+      for (auto const& d : feed)
+        {
+          if (d.toCall == myCallUpper) { hasRealCaller = true; break; }
+        }
+      if (!hasRealCaller)
+        {
+          for (auto& d : feed)
+            {
+              if (d.kind == omnijt::MessageKind::CQ
+                  && omnijt::isDirectedCqAllowed (d.directedTarget, myCont, myCountry, d.continent))
+                {
+                  d.toCall = myCallUpper;
+                  d.kind = omnijt::MessageKind::Grid;
+                }
+            }
+        }
+    }
+#endif
+
+  int64_t const nowSec = QDateTime::currentSecsSinceEpoch ();
+  QString const band = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
+
+  auto res = m_multiQsoSequencer.processPeriod (
+    feed, m_lastMultiQsoRxParity, nowSec, band.toStdString (), m_mode.toStdString ());
+
+  for (auto const& q : res.completed)
+    {
+      m_multiQsoLogQueue.enqueue (q);
+    }
+
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setUseMiles (m_config.miles ());
+      m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalSimLogged);
+      m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);
+    }
+}
+
+void MainWindow::drainMultiQsoLogQueue ()
+{
+  if (m_multiQsoLogQueue.pending () == 0) return;
+  int64_t const nowMs = QDateTime::currentMSecsSinceEpoch ();
+  omnijt::CompletedQso q;
+  if (!m_multiQsoLogQueue.pollReady (nowMs, q)) return;
+  double const dialMHz = static_cast<double> (m_freqNominal) / 1e6;
+  std::string const adif = omnijt::LogQueue::formatAdifRecord (
+    q, m_config.my_callsign ().toStdString (), m_config.my_grid ().toStdString (), dialMHz);
+
+  if (m_simSendUdpLog && m_messageClient)
+    {
+      QDateTime const tOn = QDateTime::fromSecsSinceEpoch (q.timeOnUtcSec, Qt::UTC);
+      QDateTime const tOff = QDateTime::fromSecsSinceEpoch (q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec, Qt::UTC);
+      m_messageClient->qso_logged (
+        tOff,
+        QString::fromStdString (q.call),
+        QString::fromStdString (q.grid),
+        m_freqNominal,
+        QString::fromStdString (q.mode),
+        QString::fromStdString (q.rptSent),
+        QString::fromStdString (q.rptRcvd),
+        QString {},
+        QStringLiteral ("JTverse Multi-QSO sim"),
+        QString {},
+        tOn,
+        m_config.my_callsign (),
+        m_config.my_callsign (),
+        m_config.my_grid (),
+        QString {},
+        QString {},
+        QString {});
+      // MessageClient::logged_ADIF expects ADIF without <eor>
+      QByteArray adifBytes = QByteArray::fromStdString (adif);
+      int eorPos = adifBytes.lastIndexOf ("<eor>");
+      if (eorPos >= 0) adifBytes.truncate (eorPos);
+      m_messageClient->logged_ADIF (adifBytes.trimmed ());
+    }
+  else
+    {
+      // Default safe path: append ONLY to %LOCALAPPDATA%\JTverse\sim_qsos.adi
+      QString const simLogPath = m_config.writeable_data_dir ().absoluteFilePath (QStringLiteral ("sim_qsos.adi"));
+      QFile f (simLogPath);
+      if (f.open (QIODevice::Append | QIODevice::Text))
+        {
+          if (f.size () == 0)
+            {
+              f.write ("JTverse Multi-QSO Simulation Log (RX-only)\n<eoh>\n");
+            }
+          f.write (adif.c_str (), static_cast<qint64> (adif.size ()));
+          f.write ("\n");
+          f.close ();
+        }
+    }
+
+  ++m_totalSimLogged;
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalSimLogged);
+    }
+}

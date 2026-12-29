@@ -43,6 +43,12 @@
 #include "Network/PSKReporter.hpp"
 #include "UDPExamples/MessageServer.hpp"
 #include "logbook/logbook.h"
+#include "omnijt/MultiQsoSequencer.hpp"
+#include "omnijt/LogQueue.hpp"
+#include "omnijt/MultiQsoSlotStrip.hpp"
+
+class QComboBox;
+class QCheckBox;
 #include "astro.h"
 #include "MessageBox.hpp"
 #include "Network/NetworkAccessManager.hpp"
@@ -1146,6 +1152,22 @@ private:
 #ifdef FOX_OTP
   QString foxOTPcode();
 #endif
+
+  // JTverse multi-QSO simulation wiring
+  void setupMultiQsoUi ();
+  void collectMultiQsoDecode (DecodedText const& dt);
+  void runMultiQsoPeriod ();
+  void drainMultiQsoLogQueue ();
+  QComboBox * m_maxQsosCombo {nullptr};
+  QCheckBox * m_simMultiQsoCheck {nullptr};
+  omnijt::MultiQsoSlotStrip * m_multiQsoStrip {nullptr};
+  omnijt::MultiQsoSequencer m_multiQsoSequencer {1};
+  omnijt::LogQueue m_multiQsoLogQueue {2000};
+  QTimer m_multiQsoLogTimer;
+  std::vector<omnijt::DecodedInput> m_pendingMultiQsoDecodes;
+  int m_lastMultiQsoRxParity {0};
+  bool m_simSendUdpLog {false};
+  int m_totalSimLogged {0};
 };
 
 extern int killbyname(const char* progName);
