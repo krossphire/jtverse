@@ -1,7 +1,9 @@
 #include "omnijt/SettingsImport.hpp"
+#include "omnijt/SafetyOverrides.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -88,6 +90,28 @@ namespace omnijt
       copyFileReadOnlySource (srcLog.absoluteFilePath (), dstLog.absoluteFilePath (), &err);
     }
   }
+
+
+    // Apply the RX-only test-build station safety overrides to the Omni-JT
+    // copy (never the upstream file) and log the result.
+    QString applySafetyOverridesAndDescribe (QString const& destIni)
+    {
+      auto const r = applyTestBuildSafetyOverrides (destIni);
+      if (!r.ok)
+        {
+          qWarning ().noquote () << "Omni-JT: test-build safety overrides FAILED:" << r.error;
+          return QStringLiteral ("WARNING: Test-build safety overrides FAILED:\n  %1\n\n"
+                                 "Check Settings > Radio before using Omni-JT.").arg (r.error);
+        }
+      qInfo ().noquote () << "Omni-JT: Test-build safety overrides applied to" << QDir::toNativeSeparators (destIni);
+      for (auto const& c : r.changes) qInfo ().noquote () << "Omni-JT:   " << c;
+      QString msg = QStringLiteral ("Test-build safety overrides applied\n\n") + safetyOverrideDescription ();
+      if (!r.changes.isEmpty ())
+        {
+          msg += QStringLiteral ("\n\nChanges in this import:\n  ") + r.changes.join (QStringLiteral ("\n  "));
+        }
+      return msg;
+    }
 
   QString currentIniPath ()
   {
@@ -178,6 +202,11 @@ namespace omnijt
       }
 
     maybeCopyWorkedBeforeLogReadOnly (best.dataDir);
+
+    QString const safety = applySafetyOverridesAndDescribe (destIni);
+    QMessageBox::information (nullptr, appName + QStringLiteral (" - Settings Imported"),
+                              QStringLiteral ("Imported a read-only copy of:\n  %1\n\n")
+                                .arg (best.iniPath) + safety);
   }
 
   bool reimportSettingsInteractive (QWidget * parent)
@@ -274,12 +303,15 @@ namespace omnijt
 
     maybeCopyWorkedBeforeLogReadOnly (chosenDataDir);
 
+    QString const safety = applySafetyOverridesAndDescribe (destIni);
+
     QString msg = QStringLiteral (
       "Imported settings from:\n  %1\n  Last modified: %2\n\n"
-      "Please close and restart %3 now for the imported settings to take effect.")
+      "Please close and restart %3 now for the imported settings to take effect.\n\n%4")
       .arg (QDir::toNativeSeparators (chosenPath),
             chosenMtime.toLocalTime ().toString (QStringLiteral ("yyyy-MM-dd HH:mm:ss")),
-            appName);
+            appName,
+            safety);
     if (!backupPath.isEmpty ())
       {
         msg += QStringLiteral ("\n\nPrevious settings backed up to:\n  %1")

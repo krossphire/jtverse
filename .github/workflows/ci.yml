@@ -85,7 +85,7 @@ jobs:
           rm -rf stage
           cmake --install build --prefix "${STAGE_DIR}"
 
-          cp -f NOTICE.md COPYING "${STAGE_DIR}/"
+          cp -f NOTICE.md COPYING README.md "${STAGE_DIR}/"
           cp -f /c/hamlib/bin/libhamlib*.dll "${STAGE_DIR}/bin/"
 
           # Deploy Qt5 runtime and plugins next to Omni-JT.exe

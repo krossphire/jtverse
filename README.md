@@ -9,6 +9,30 @@
 
 ---
 
+## Omni-JT 0.1.0-alpha1 test build: settings import and station safety overrides
+
+Omni-JT keeps its own settings in its own folder (Omni-JT.ini under the Omni-JT application data folder) and never writes to the WSJT-X / WSJT-Z settings or log.
+
+On first launch (if Omni-JT.ini does not exist yet), and whenever you use **File > Re-import settings from WSJT-X/WSJT-Z...**, Omni-JT copies the upstream .ini read-only into Omni-JT.ini. Right after that copy, these **test-build safety overrides** are applied to Omni-JT.ini only:
+
+| Setting (ini key, [Configuration]) | Imported from WSJT-Z | Omni-JT test build |
+|---|---|---|
+| Rig (Rig) | e.g. FlexRadio 6xxx | None (no CAT connection to SmartSDR CAT on 127.0.0.1:60000, no retuning, no Fake It split) |
+| PTT Method (PTTMethod) | e.g. CAT | VOX (never CAT / RTS / DTR) |
+| Audio input (SoundInName) | e.g. DAX RX 1 (FlexRadio DAX) | unchanged |
+| Audio output (SoundOutName) | e.g. DAX TX (FlexRadio DAX) | cleared if the name contains both "DAX" and "TX" (case-insensitive); otherwise unchanged. Windows volume and mute settings are never touched. |
+| UDP Server (UDPServer) | e.g. 224.0.0.1 | 127.0.0.1 |
+| UDP Server Port (UDPServerPort) | e.g. 2237 | 2238 |
+| Auto Log (AutoLog) | e.g. true | false |
+| PSK Reporter spotting (PSKReporter) | e.g. true | false |
+| Log | wsjtx_log.adi | read-only copy in the Omni-JT data folder, used for worked-before only |
+
+Saved alternate configurations under [MultiSettings/<name>] get the same overrides. The import dialog shows "Test-build safety overrides applied" with the list of changes, and the same is logged.
+
+This build is compiled with OMNIJT_RX_ONLY=ON: all TX and PTT paths are disabled at compile time.
+
+OmniRig support is off by default (WSJT_ENABLE_OMNIRIG=OFF); configure with -DWSJT_ENABLE_OMNIRIG=ON on a machine that has OmniRig installed to build it.
+
 <p align="center">
   <img src="docs/wsjtz_icon.png" alt="WSJT-Z" width="160">
 </p>

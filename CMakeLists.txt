@@ -70,6 +70,7 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 set (OMNIJT_APP_NAME "Omni-JT" CACHE STRING "Application name (folder, ini, exe, title)")
 set (OMNIJT_VERSION "0.1.0-alpha1" CACHE STRING "Omni-JT version string")
 option (OMNIJT_RX_ONLY "Hard-disable all TX/PTT paths for RX-only test builds" ON)
+option (WSJT_ENABLE_OMNIRIG "Build OmniRig CAT support on Windows (requires OmniRig installed for dumpcpp)" OFF)
 
 set (PROJECT_BUNDLE_NAME "${OMNIJT_APP_NAME}")
 set (PROJECT_VENDOR "SQ9FVE")
@@ -233,6 +234,7 @@ set (wsjt_qt_CXXSRCS
   DisplayManual.cpp
   MultiSettings.cpp
   omnijt/SettingsImport.cpp
+  omnijt/SafetyOverrides.cpp
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
@@ -335,10 +337,12 @@ if (WIN32)
     killbyname.cpp
     )
 
-  set (wsjt_qt_CXXSRCS
-    ${wsjt_qt_CXXSRCS}
-    Transceiver/OmniRigTransceiver.cpp
-    )
+  if (WSJT_ENABLE_OMNIRIG)
+    set (wsjt_qt_CXXSRCS
+      ${wsjt_qt_CXXSRCS}
+      Transceiver/OmniRigTransceiver.cpp
+      )
+  endif ()
 endif (WIN32)
 
 set (wsjt_FSRCS
@@ -916,7 +920,7 @@ set_source_files_properties (lib/filbig.f90 PROPERTIES COMPILE_FLAGS "-Wno-alias
 set_property (SOURCE ${all_C_and_CXXSRCS} APPEND_STRING PROPERTY COMPILE_FLAGS " -include wsjtx_config.h")
 set_property (SOURCE ${all_C_and_CXXSRCS} APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/wsjtx_config.h)
 
-if (WIN32)
+if (WIN32 AND WSJT_ENABLE_OMNIRIG)
   # generate the OmniRig COM interface source
   find_program (DUMPCPP dumpcpp)
   if (DUMPCPP-NOTFOUND)
@@ -1504,7 +1508,7 @@ qt5_add_resources (wsjtx_RESOURCES_RCC
   )
 
 # AX COM servers
-if (WIN32)
+if (WIN32 AND WSJT_ENABLE_OMNIRIG)
   include (QtAxMacros)
   wrap_ax_server (GENAXSRCS ${AXSERVERSRCS})
 endif (WIN32)
