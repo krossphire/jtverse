@@ -169,6 +169,8 @@ struct QsoSlot {
   bool pinned = false;      // placed by the operator; never auto-bumped
   bool paused = false;      // right-click Pause: holds the slot, no retry counting
   bool manualDupe = false;  // operator confirmed a dupe with a second double-click
+  bool transmitted = false; // at least one on-air transmission for this slot
+  bool fresh = false;       // promoted between decode periods; don't count a retry yet
 
   bool isEmpty () const { return step == QsoStep::Empty; }
 };
@@ -189,6 +191,8 @@ struct CompletedQso {
   bool newDxcc = false;
   bool newBand = false;
   bool newCall = false;
+  bool live = false;        // on-air QSO: write to the real log
+  int64_t dialFreqHz = 0;   // dial frequency when the QSO completed
 
   std::string dedupeKey () const;
 };
@@ -319,12 +323,25 @@ public:
                              std::string const& band, std::string const& mode,
                              int preferredSlot = -1, bool dupeConfirmed = false);
   bool dropSlot (int index);
+  // Right-click drop: clear this slot and immediately fill free slots.
+  bool dropAndBackfill (int index, int64_t nowUtcSec, PeriodResult * released = nullptr);
+  // Log QSO completed through the stock dialog. Does not create another log entry.
+  bool noteExternalLog (std::string const& call, std::string const& band, std::string const& mode,
+                        int64_t nowUtcSec, PeriodResult * released = nullptr);
+  void setOperatorManual (bool manual) { operatorManual_ = manual; }
+  PeriodResult processLateDecode (std::vector<DecodedInput> const& decodes, int rxPeriodParity,
+                                  int64_t nowUtcSec, std::string const& band, std::string const& mode);
+  bool hasMultiQsoWork () const;
+  void noteMultiTransmission (std::string const& message);
+  void markReleasedOrigin (std::string const& call, bool live, int64_t dialFreqHz);
+  std::vector<CompletedQso> const& heldLoggedQsos () const { return heldLogged_; }
+  std::vector<std::string> waitingCalls () const;
   bool togglePauseSlot (int index);
-  bool hasNext () const { return hasNext_; }
-  std::string nextCall () const { return hasNext_ ? nextStorage_.call : std::string (); }
-  bool nextWaitingForCycle () const { return hasNext_ && nextStorage_.cycleWait; }
-  int nextTxParity () const { return hasNext_ ? nextStorage_.txParity : 0; }
-  void clearNext () { hasNext_ = false; }
+  bool hasNext () const { return hasNext_ || !waitingCallers_.empty (); }
+  std::string nextCall () const;
+  bool nextWaitingForCycle () const;
+  int nextTxParity () const;
+  void clearNext ();
   // TX parity the strip is locked to, or -1 if no slot is active.
   int lockedTxParity () const;
 
@@ -384,6 +401,22 @@ private:
     std::string mode;
   };
   NextPick nextStorage_; bool hasNext_ = false;
+  std::vector<NextPick> moreNext_;
+  struct WaitingCaller {
+    DecodedInput input;
+    int txParity = 0;
+    int64_t lastHeard = 0;
+  };
+  std::vector<WaitingCaller> waitingCallers_;
+  std::string queueBand_, queueMode_;
+  bool operatorManual_ = false;
+  bool lateDecode_ = false;
+  void popNext (int index);
+  void pruneCallers (int64_t nowUtcSec);
+  int bestCaller (int64_t nowUtcSec) const;
+  void backfill (int64_t nowUtcSec, int preferredSlot = -1);
+  void rememberCallers (std::vector<DecodedInput> const& decodes, int rxPeriodParity, int64_t nowUtcSec);
+  void setQueueContext (std::string const& band, std::string const& mode);
   std::vector<CompletedQso> heldLogged_;  // completed, still shown as Logged for one period
   std::map<std::string, int> lastSnr_;            // call -> SNR in an earlier period
   SequencerEventCallback eventCb_;

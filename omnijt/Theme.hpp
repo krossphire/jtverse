@@ -28,7 +28,7 @@ struct Theme {
   QString attention;
   QString flashBg;
   QString flashBorder;
-  QString dxccBadge, bandBadge, callBadge, simBadge, badgeText;
+  QString dxccBadge, bandBadge, callBadge, badgeText;
 };
 
 inline bool isDarkTheme (QWidget const * w)
@@ -69,7 +69,6 @@ inline Theme themeForPalette (QPalette const& p)
   t.dxccBadge = "#c62828";
   t.bandBadge = "#2f5d99";
   t.callBadge = "#2e7d32";
-  t.simBadge = "#5f6368";
   if (t.dark)
     {
       t.chip = "#263442";

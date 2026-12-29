@@ -11,6 +11,7 @@
 #include "Decoder/decodedtext.h"
 #include "models/Bands.hpp"
 #include "logbook/logbook.h"
+#include "widgets/logqso.h"
 
 extern "C" {
   void azdist_ (char* MyGrid, char* HisGrid, double* utch, int* nAz, int* nEl,
@@ -106,8 +107,19 @@ void MainWindow::setupAlpha4 ()
 {
   if (!m_multiQsoStrip) return;
   connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::dropSlotRequested, this, [this] (int slot) {
-    if (m_multiQsoSequencer.dropSlot (slot))
+    omnijt::PeriodResult released;
+    if (m_multiQsoSequencer.dropAndBackfill (slot, QDateTime::currentSecsSinceEpoch (), &released))
       {
+        jtverseAddReleased (released);
+        jtverseSyncMultiUi (true);
+        if (jtverseMultiOwns () && !m_multiQsoSequencer.hasMultiQsoWork ()
+            && !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ())
+          {
+            if (m_auto) auto_tx_mode (false);
+            if (m_transmitting || m_tx_when_ready) stopTx2 ();
+            m_pendingMultiStreamTxMsgs.clear ();
+            m_mqSession = false;
+          }
         m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
         refreshAlpha4Next ();
       }
@@ -143,7 +155,10 @@ void MainWindow::applyAlpha4DisplaySettings ()
 void MainWindow::refreshAlpha4Next ()
 {
   if (!m_multiQsoStrip) return;
-  m_multiQsoStrip->setNext (QString::fromStdString (m_multiQsoSequencer.nextCall ()),
+  QString next = QString::fromStdString (m_multiQsoSequencer.nextCall ());
+  auto const waiting = m_multiQsoSequencer.waitingCalls ();
+  if (waiting.size () > 1) next += QStringLiteral (" (+%1)").arg (static_cast<int> (waiting.size ()) - 1);
+  m_multiQsoStrip->setNext (next,
                             m_multiQsoSequencer.nextWaitingForCycle (),
                             m_multiQsoSequencer.nextTxParity ());
 }
@@ -185,6 +200,10 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
   int64_t const now = QDateTime::currentSecsSinceEpoch ();
   int const parity = a4Parity (dt.timeInSeconds (), m_mode);
   QString const base = QString::fromStdString (omnijt::normalizeCall (from.toStdString ()));
+
+  // Send and log the actual received report, not the default -99 dB value.
+  in.snr = dt.snr ();
+  in.freqHz = dt.frequencyOffset ();
 
   // Enrich like the automatic path (country, distance) for the card.
   {
@@ -264,6 +283,17 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
     {
       jtverseAlert (2, QStringLiteral ("Dupe %1: added manually").arg (base));
     }
+  if (res.status == omnijt::ManualAddStatus::Added || res.status == omnijt::ManualAddStatus::Replaced
+      || res.status == omnijt::ManualAddStatus::QueuedNext || res.status == omnijt::ManualAddStatus::CycleWait)
+    {
+      if (m_specOp == SpecOp::NONE)
+        {
+          bool const autoOn = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
+          m_mqSession = true;
+          m_multiQsoSequencer.setOperatorManual (!autoOn);
+          if (!autoOn) jtverseSyncMultiUi (true);
+        }
+    }
   if (m_multiQsoStrip)
     {
       m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
@@ -328,7 +358,21 @@ void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedI
 void MainWindow::jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
                                       QString const& mode, QString const& rptSent, QString const& rptRcvd)
 {
-  if (m_multiQsoSequencer.maxQsos () > 1) return;   // multi-QSO completions come from the sequencer
+  // Multi-QSO completions normally come from the sequencer. A stock-logged
+  // contact is still real and belongs in Recent.
+  if (m_multiQsoSequencer.maxQsos () > 1)
+    {
+      for (auto const& s : m_multiQsoSequencer.qsoSlots ())
+        if (!s.isEmpty () && s.step == omnijt::QsoStep::Logged
+            && omnijt::normalizeCall (s.call) == omnijt::normalizeCall (call.toStdString ()))
+          {
+            // The sequencer completed this slot. If it was not an on-air completion,
+            // the contact the operator now logs still belongs in Recent.
+            for (auto const& h : m_multiQsoSequencer.heldLoggedQsos ())
+              if (h.live && omnijt::normalizeCall (h.call) == omnijt::normalizeCall (call.toStdString ()))
+                return;
+          }
+    }
   omnijt::RecentEntry e;
   e.call = call.toUpper ().toStdString ();
   e.grid = grid.toStdString ();
@@ -337,7 +381,6 @@ void MainWindow::jtverseNoteStockQso (QDateTime const& on, QString const& call, 
   e.rptSent = rptSent.toStdString ();
   e.rptRcvd = rptRcvd.toStdString ();
   e.timeUtcSec = on.isValid () ? on.toSecsSinceEpoch () : QDateTime::currentSecsSinceEpoch ();
-  e.simulated = false;
   auto const cty = m_logBook.countries ()->lookup (call);
   e.country = cty.entity_name.toStdString ();
   m_recent.add (e);
@@ -424,13 +467,12 @@ void MainWindow::jtverseRunSingleAuto ()
 
   if (!jtverseSingleAuto ()) return;
 
-  bool const sim = m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ();
 #if OMNIJT_RX_ONLY
   bool const rxOnly = true;
 #else
   bool const rxOnly = false;
 #endif
-  if (sim || rxOnly || m_diskData || m_transmitting || m_tune) return;
+  if (rxOnly || m_diskData || m_transmitting || m_tune) return;
 
   bool const autoCq = ui->cbAutoCQ->isChecked ();
   // Do not restart Auto CQ after the operator has disabled Enable Tx.
@@ -567,4 +609,118 @@ void MainWindow::jtverseRunSingleAuto ()
   m_singleAutoCall = selected;
   tx_watchdog (false);
   if (!m_auto || !wasAuto) auto_tx_mode (true);
+}
+
+// ---------------------------------------------------------------------------
+// alpha9 helpers
+
+bool MainWindow::jtverseMultiOwns () const
+{
+  return m_multiQsoSequencer.maxQsos () > 1
+    && (m_mode == "FT8" || m_mode == "FT4")
+    && m_specOp == SpecOp::NONE
+    && (m_mqSession || m_multiQsoSequencer.hasMultiQsoWork ())
+    && !m_twoToneActive && !m_tune;
+}
+
+void MainWindow::jtverseSyncMultiUi (bool rebuildTx)
+{
+  if (!jtverseMultiOwns ()) return;
+  int const maxQsos = std::min (m_multiQsoSequencer.maxQsos (), omnijt::MultiStreamTx::kMaxStreams);
+  if (rebuildTx)
+    {
+      std::vector<std::string> tx;
+      for (auto const& s : m_multiQsoSequencer.qsoSlots ())
+        {
+          if (!s.nextTxMessage.empty () && static_cast<int> (tx.size ()) < maxQsos)
+            tx.push_back (s.nextTxMessage);
+        }
+      if (dummyLoadPathActive ())
+        {
+          int const keep = dummyLoadStreamCap (static_cast<int> (tx.size ()));
+          tx.resize (static_cast<std::size_t> (std::max (0, keep)));
+        }
+      m_pendingMultiStreamTxMsgs = tx;
+      if (!tx.empty ()) m_lastTxPrepareFailBucket = -1;
+    }
+
+  int txParity = m_multiQsoSequencer.lockedTxParity ();
+  if (txParity < 0)
+    for (auto const& s : m_multiQsoSequencer.qsoSlots ())
+      if (!s.nextTxMessage.empty ()) { txParity = s.txParity; break; }
+  bool const manual = !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ();
+  if (manual && txParity >= 0 && !m_transmitting)
+    {
+      bool const first = txParity == 0;
+      ui->txFirstCheckBox->setChecked (first);
+      m_txFirst = first;
+    }
+}
+
+void MainWindow::jtverseAddReleased (omnijt::PeriodResult const& res)
+{
+  for (auto const& q : res.released)
+    {
+      if (!q.live) continue; // Recent lists only actual logged or on-air contacts.
+      omnijt::RecentEntry e;
+      e.call = q.call; e.grid = q.grid; e.country = q.country; e.band = q.band; e.mode = q.mode;
+      e.rptSent = q.rptSent; e.rptRcvd = q.rptRcvd; e.distanceKm = q.distanceKm;
+      e.timeUtcSec = q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec;
+      e.newDxcc = q.newDxcc; e.newBand = q.newBand && !q.newDxcc; e.newCall = q.newCall && !q.newDxcc && !q.newBand;
+      m_recent.add (e);
+    }
+  if (!res.released.empty () && m_multiQsoStrip) m_multiQsoStrip->setRecent (m_recent);
+}
+
+void MainWindow::jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q)
+{
+  // Use the stock logger so the contact reaches wsjtx.log, wsjtx_log.adi and
+  // the external logger. Preserve the stock controls used by other streams.
+  auto const his = m_hisCall;
+  auto const hisGrid = m_hisGrid;
+  auto const dxCall = ui->dxCallEntry->text ();
+  auto const dxGrid = ui->dxGridEntry->text ();
+  auto const sent = m_rptSent;
+  auto const rcvd = m_rptRcvd;
+  auto const progress = m_QSOProgress;
+  auto const ntx = m_ntx;
+  auto const dateOn = m_dateTimeQSOOn;
+  QStringList const tx = {ui->tx1->text (), ui->tx2->text (), ui->tx3->text (), ui->tx4->text ()};
+  auto const tx5 = ui->tx5->currentText ();
+  auto const tx6 = ui->tx6->text ();
+
+  QDateTime const on = QDateTime::fromSecsSinceEpoch (q.timeOnUtcSec, Qt::UTC);
+  QDateTime const off = QDateTime::fromSecsSinceEpoch (
+      q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec, Qt::UTC);
+  qint64 const dial = q.dialFreqHz > 0 ? q.dialFreqHz : static_cast<qint64> (m_freqNominal);
+  QString received = QString::fromStdString (q.rptRcvd);
+  if (received.startsWith ('R')) received.remove (0, 1);
+
+  m_mqWritingLiveLog = true;
+  m_logDlg->initLogQSO (QString::fromStdString (q.call), QString::fromStdString (q.grid),
+                       QString::fromStdString (q.mode), QString::fromStdString (q.rptSent), received,
+                       on, off, dial + ui->TxFreqSpinBox->value (), false, QString {}, QString {}, true);
+  m_mqWritingLiveLog = false;
+
+  m_hisCall = his; m_hisGrid = hisGrid;
+  ui->dxCallEntry->setText (dxCall);
+  ui->dxGridEntry->setText (dxGrid);
+  m_rptSent = sent; m_rptRcvd = rcvd;
+  m_QSOProgress = progress;
+  m_dateTimeQSOOn = dateOn;
+  ui->tx1->setText (tx[0]); ui->tx2->setText (tx[1]);
+  ui->tx3->setText (tx[2]); ui->tx4->setText (tx[3]);
+  ui->tx5->setCurrentText (tx5);
+  ui->tx6->setText (tx6);
+  m_ntx = ntx;
+  switch (ntx)
+    {
+    case 1: ui->txrb1->setChecked (true); break;
+    case 2: ui->txrb2->setChecked (true); break;
+    case 3: ui->txrb3->setChecked (true); break;
+    case 4: ui->txrb4->setChecked (true); break;
+    case 5: ui->txrb5->setChecked (true); break;
+    case 6: ui->txrb6->setChecked (true); break;
+    default: break;
+    }
 }

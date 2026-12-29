@@ -58,7 +58,6 @@ struct RecentEntry {
   bool newDxcc = false;
   bool newBand = false;
   bool newCall = false;
-  bool simulated = false;
 };
 
 // Running list of completed QSOs, newest first, capped at 6 stored.

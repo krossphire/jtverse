@@ -31,6 +31,7 @@ public:
   bool pollReady (int64_t nowMs, CompletedQso& out);
 
   size_t pending () const { return queue_.size (); }
+  CompletedQso const* front () const { return queue_.empty () ? nullptr : &queue_.front (); }
   void clear ();
 
   // Format a single ADIF record preserving real QSO_DATE/TIME_ON/TIME_OFF.

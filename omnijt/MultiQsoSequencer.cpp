@@ -250,7 +250,10 @@ std::unordered_set<std::string> deserializeCallList (std::string const& s)
 
 std::string CompletedQso::dedupeKey () const
 {
-  return toUpper (call) + "|" + toUpper (band) + "|" + toUpper (mode);
+  std::string key = toUpper (call) + "|" + toUpper (band) + "|" + toUpper (mode);
+  // An operator-confirmed repeat on-air contact is a separate log entry.
+  if (live) key += "|" + std::to_string (timeOnUtcSec) + "|" + std::to_string (timeOffUtcSec);
+  return key;
 }
 
 std::string formatSnrReport (int snr)
@@ -454,6 +457,8 @@ void MultiQsoSequencer::setMaxTries (int maxTries)
 
 void MultiQsoSequencer::reset ()
 {
+  clearNext ();
+  heldLogged_.clear ();
   for (int i = 0; i < maxQsos_; ++i)
     {
       QsoSlot empty;
@@ -494,6 +499,7 @@ bool MultiQsoSequencer::isCallActive (std::string const& call) const
       if (!s.isEmpty () && normalizeCall (s.call) == base) return true;
     }
   if (hasNext_ && nextStorage_.call == base) return true;
+  for (auto const& n : moreNext_) if (n.call == base) return true;
   return false;
 }
 
@@ -716,7 +722,7 @@ bool MultiQsoSequencer::isDupe (DecodedInput const& d, std::string const& from,
 }
 
 namespace {
-// A CQ, including one the RX-only simulation rewrote as a caller.
+// A CQ, including a station that previously sent CQ.
 bool cqInfo (DecodedInput const& d, bool& pota)
 {
   DecodedInput orig;
@@ -802,10 +808,22 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   PeriodResult result;
   for (auto const& d : decodes) noteCq (d);
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
+  bool const multi = maxQsos_ > 1 && !singleBridge_;
+  std::vector<bool> newlyPlaced (static_cast<size_t> (maxQsos_), false);
+  if (multi)
+    {
+      setQueueContext (band, mode);
+      for (size_t i = 0; i < slots_.size (); ++i)
+        {
+          newlyPlaced[i] = slots_[i].fresh;
+          slots_[i].fresh = false;
+        }
+      pruneCallers (nowUtcSec);
+    }
 
   // Clear slots that finished (Logged) on the previous period so they can refill.
   // alpha4: the finished QSO moves to the Recent row now.
-  for (auto& s : slots_)
+  if (!lateDecode_) for (auto& s : slots_)
     {
       if (s.step == QsoStep::Logged)
         {
@@ -825,7 +843,16 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
     }
 
   // alpha4: a manual pick waiting in Next takes the first slot that frees up.
-  promoteNext (nowUtcSec, &result);
+  // alpha9: callers left over from earlier periods are retained as well.
+  if (multi)
+    {
+      promoteNext (nowUtcSec, &result);
+      for (int i = 0; i < maxQsos_; ++i)
+        if (slots_[static_cast<size_t> (i)].fresh)
+          { newlyPlaced[static_cast<size_t> (i)] = true; slots_[static_cast<size_t> (i)].fresh = false; }
+      // Previously waiting callers get priority-ordered access along with new ones below.
+    }
+  else promoteNext (nowUtcSec, &result);
 
   // Step 1: Advance existing active slots from decodes directed to myCall.
   std::vector<bool> slotAdvanced (static_cast<size_t> (maxQsos_), false);
@@ -902,6 +929,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.newDxcc = s.neededDxcc;
               q.newBand = s.neededDxccOnBand;
               q.newCall = s.newCall;
+              q.live = s.transmitted;
               result.completed.push_back (q);
               sessionWorked_.note (s.call, band, mode, nowUtcSec);
               heldLogged_.push_back (q);
@@ -926,6 +954,9 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       if (s.isEmpty () || s.step == QsoStep::Logged) continue;
       if (slotAdvanced[static_cast<size_t> (i)]) continue;
       if (s.paused) continue;   // alpha4: paused slots are not counted toward the retry limit
+      if (multi && lateDecode_) continue;
+      if (multi && newlyPlaced[static_cast<size_t> (i)]) continue;
+      if (multi && operatorManual_ && s.pinned) continue; // operator decides when to drop a manual pick
 
       if (singleBridge_)
         {
@@ -1051,12 +1082,78 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
                       return a.order < b.order;
                     });
 
+  // alpha9: merge callers remembered from earlier periods. Keep one copy of
+  // each caller; anything not placed remains available for a later freed slot.
+  std::vector<DecodedInput> remembered;
+  if (multi)
+    {
+      rememberCallers (decodes, rxPeriodParity, nowUtcSec);
+      pruneCallers (nowUtcSec);
+      if (mode_ == SequencerMode::Run || operatorManual_)
+        {
+          remembered.reserve (waitingCallers_.size ());
+          for (auto const& w : waitingCallers_) remembered.push_back (w.input);
+          candidates.clear ();
+          for (size_t i = 0; i < waitingCallers_.size (); ++i)
+            {
+              auto const& w = waitingCallers_[i];
+              int const locked = this->MultiQsoSequencer::lockedTxParity ();
+              if (locked >= 0 && w.txParity != locked) continue;
+              candidates.push_back ({&remembered[i], scoreCandidate (w.input), rankKeys (w.input, i), i});
+            }
+          std::stable_sort (candidates.begin (), candidates.end (),
+                            [] (ScoredCandidate const& a, ScoredCandidate const& b) {
+                              if (a.keys != b.keys) return a.keys > b.keys;
+                              return a.order < b.order;
+                            });
+        }
+    }
+
   // Step 4: Fill empty slots, then allow needed DXCC to bump a pre-report slot.
+  std::unordered_set<size_t> usedMulti;
   size_t candIdx = 0;
   for (int i = 0; i < maxQsos_ && candIdx < candidates.size (); ++i)
     {
       auto& s = slots_[static_cast<size_t> (i)];
-      if (s.isEmpty ())
+      if (s.isEmpty () && multi && (mode_ == SequencerMode::Run || operatorManual_))
+        {
+          // Skip candidates on a different cycle from the one now in use.
+          int chosen = -1;
+          int chosenTx = txParity;
+          auto findTx = [&] (DecodedInput const& d) {
+            for (auto const& w : waitingCallers_)
+              if (normalizeCall (w.input.fromCall) == normalizeCall (d.fromCall)) return w.txParity;
+            return txParity;
+          };
+          for (size_t k = 0; k < candidates.size (); ++k)
+            {
+              if (usedMulti.count (k)) continue;
+              int const ct = findTx (*candidates[k].input);
+              int const locked = this->MultiQsoSequencer::lockedTxParity ();
+              if (locked >= 0 && ct != locked) continue;
+              chosen = static_cast<int> (k);
+              chosenTx = ct;
+              break;
+            }
+          if (chosen < 0) break;
+          size_t const k = static_cast<size_t> (chosen);
+          usedMulti.insert (k);
+          SequencerMode const savedMode = mode_;
+          mode_ = SequencerMode::Run;
+          fillSlot (s, *candidates[k].input, chosenTx, nowUtcSec);
+          mode_ = savedMode;
+          SequencerEventInfo ev;
+          ev.type = "pick";
+          ev.slot = s.index;
+          ev.call = s.call;
+          ev.score = static_cast<double> (candidates[k].score);
+          ev.reason = "run: caller picked by priority";
+          ev.message = s.nextTxMessage;
+          ev.retries = s.tries;
+          ev.txParity = chosenTx;
+          emitEvent (ev);
+        }
+      else if (s.isEmpty ())
         {
           fillSlot (s, *candidates[candIdx].input, txParity, nowUtcSec);
           {
@@ -1075,7 +1172,17 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
-  if (priority_.alwaysPrioritizeNeededDxcc)
+  if (multi && (mode_ == SequencerMode::Run || operatorManual_))
+    {
+      // Bumping loop below starts at candIdx; remove already placed candidates.
+      std::vector<ScoredCandidate> rest;
+      for (size_t k = 0; k < candidates.size (); ++k)
+        if (!usedMulti.count (k)) rest.push_back (candidates[k]);
+      candidates.swap (rest);
+      candIdx = 0;
+    }
+
+  if (priority_.alwaysPrioritizeNeededDxcc && !(multi && operatorManual_))
     {
       for (; candIdx < candidates.size (); ++candIdx)
         {
@@ -1105,7 +1212,9 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 
   // If Run mode and at least one slot is empty, record the CQ message.
   // TODO(Phase 2 TX): CQ level follows Max QSOs (constant per-stream level).
-  if (mode_ == SequencerMode::Run && !myCall_.empty ())
+  if (multi) pruneCallers (nowUtcSec);
+
+  if (mode_ == SequencerMode::Run && !operatorManual_ && !myCall_.empty ())
     {
       bool anyEmpty = false;
       for (auto const& s : slots_)
@@ -1128,6 +1237,41 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 
   result.qsoSlots = slots_;
   return result;
+}
+
+PeriodResult MultiQsoSequencer::processLateDecode (std::vector<DecodedInput> const& decodes,
+                                                   int rxPeriodParity, int64_t nowUtcSec,
+                                                   std::string const& band, std::string const& mode)
+{
+  lateDecode_ = true;
+  PeriodResult r = processPeriod (decodes, rxPeriodParity, nowUtcSec, band, mode);
+  lateDecode_ = false;
+  return r;
+}
+
+void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
+{
+  DecodedInput d;
+  if (!parseFt8Message (message, d) || d.kind == MessageKind::CQ) return;
+  if (normalizeCall (d.fromCall) != normalizeCall (myCall_)) return;
+  for (auto& s : slots_)
+    {
+      if (!s.isEmpty () && normalizeCall (s.call) == normalizeCall (d.toCall))
+        {
+          s.transmitted = true;
+          break;
+        }
+    }
+}
+
+void MultiQsoSequencer::markReleasedOrigin (std::string const& call, bool live, int64_t dialFreqHz)
+{
+  for (auto& q : heldLogged_)
+    if (normalizeCall (q.call) == normalizeCall (call))
+      {
+        q.live = live;
+        q.dialFreqHz = dialFreqHz;
+      }
 }
 
 void MultiQsoSequencer::clearSingle ()

@@ -39,8 +39,7 @@ public:
   void setSlotCount (int maxQsos);
   int slotCount () const { return slotCount_; }
   void setUseMiles (bool miles);
-  void setSimulated (bool simulated);
-  void setLogQueuePending (int pending, int totalSimLogged);
+  void setLogQueuePending (int pending, int totalLogged);
   void updateSlots (std::vector<QsoSlot> const& qsoSlots, std::string const& cqMessage = {});
 
   // alpha4 alerts. text is the message without the time, e.g. "Dupe JA1ABC: Logged 4 hours ago".
@@ -120,14 +119,13 @@ private:
   QVector<CardWidgets> cards_;
   int slotCount_ = 1;
   bool useMiles_ = false;
-  bool simulated_ = false;
   bool dummyLoadTestMode_ = false;
   bool txReadoutValid_ = false;
   int txReadoutStreams_ = 0;
   double txReadoutRelDb_ = 0.0;
   double txReadoutPeakDbfs_ = -120.0;
   int queuePending_ = 0;
-  int totalSimLogged_ = 0;
+  int totalLogged_ = 0;
 
   struct AlertLine { int64_t utc = 0; QString text; AlertLevel level = AlertLevel::Info; };
   std::vector<AlertLine> alerts_;     // newest first

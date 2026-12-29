@@ -62,7 +62,7 @@ int main (int argc, char ** argv)
       contrast (n + " Session label", QColor (t.secondary), QColor (t.background), 4.5);
       contrast (n + " dupe flash call", QColor (t.text), QColor (t.flashBg), 7.0);
       contrast (n + " dupe flash band/time", QColor (t.detail), QColor (t.flashBg), 4.5);
-      for (auto const& b : {t.dxccBadge, t.bandBadge, t.callBadge, t.simBadge})
+      for (auto const& b : {t.dxccBadge, t.bandBadge, t.callBadge})
         contrast (n + " badge", QColor (t.badgeText), QColor (b), 4.5);
     }
 
@@ -92,7 +92,6 @@ int main (int argc, char ** argv)
               e.newDxcc = i == 1;
               e.newBand = i == 2;
               e.newCall = i == 3;
-              e.simulated = i == 4;
               r.add (e);
             }
           s->setRecent (r);

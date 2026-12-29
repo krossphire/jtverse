@@ -1100,7 +1100,7 @@ private:
   void useNextCall();
   void abortQSO();
   void updateRate();
-  void write_all(QString txRx, QString message);
+  void write_all(QString txRx, QString message, int txFreqOverride = -1);
   bool isWorked(int itype, QString key, float fMHz=0, QString="");
 
   QString save_wave_file (QString const& name
@@ -1158,21 +1158,19 @@ private:
   QString foxOTPcode();
 #endif
 
-  // JTverse multi-QSO simulation wiring
+  // JTverse multi-QSO wiring
   void setupMultiQsoUi ();
   void collectMultiQsoDecode (DecodedText const& dt, bool isFiltered = false);
   void runMultiQsoPeriod ();
   void drainMultiQsoLogQueue ();
   QComboBox * m_maxQsosCombo {nullptr};
-  QCheckBox * m_simMultiQsoCheck {nullptr};
   omnijt::MultiQsoSlotStrip * m_multiQsoStrip {nullptr};
   omnijt::MultiQsoSequencer m_multiQsoSequencer {1};
   omnijt::LogQueue m_multiQsoLogQueue {2000};
   QTimer m_multiQsoLogTimer;
   std::vector<omnijt::DecodedInput> m_pendingMultiQsoDecodes;
   int m_lastMultiQsoRxParity {0};
-  bool m_simSendUdpLog {false};
-  int m_totalSimLogged {0};
+  int m_totalLiveLogged {0};
 
   // JTverse Multi-Stream TX & Diagnostics (alpha3/alpha6)
   void setupDiagnosticsUi ();
@@ -1250,6 +1248,16 @@ private:
   omnijt::RecentList m_recent;
   omnijt::DupeArm m_dupeArm;
   omnijt::WorkedIndex m_mqWorkedIndex;   // base CALL|BAND|MODE -> latest worked UTC, imported log
+  // alpha9: multi-QSO operation with Auto CQ and Auto Call both off
+  bool jtverseMultiOwns () const;
+  void jtverseSyncMultiUi (bool rebuildTx);
+  void jtverseAddReleased (omnijt::PeriodResult const& res);
+  void jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q);
+  bool m_mqSession {false};
+  bool m_mqWritingLiveLog {false};
+  qint64 m_mqFirstPassMs {0};
+  std::vector<omnijt::StreamSpec> m_mqEchoStreams;
+
   bool m_showRecent {true};
   int m_recentCount {6};
   QPoint m_a4DragStart;

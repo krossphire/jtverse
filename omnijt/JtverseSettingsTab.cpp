@@ -102,14 +102,6 @@ namespace omnijt
     m_maxQsos->setToolTip (tr ("How many FT8/FT4 QSOs to run at the same time. 1 is normal WSJT-Z behavior. This is the same setting as the Max QSOs box on the main window."));
     mqForm->addRow (tr ("Max simultaneous QSOs:"), m_maxQsos);
 
-    m_simulate = new QCheckBox (tr ("Simulate multi-QSO from live decodes (RX-only)"), mq);
-    m_simulate->setToolTip (tr ("Runs the multi-QSO sequencer on live band decodes without transmitting, so you can watch slot picks, retries and bumping. Same as the Sim box on the main window."));
-    mqForm->addRow (QString (), m_simulate);
-
-    m_simUdp = new QCheckBox (tr ("Send simulated QSOs to UDP logger"), mq);
-    m_simUdp->setToolTip (tr ("Off by default. When off, simulated QSOs are written only to sim_qsos.adi in the JTverse data folder and never reach your log or QLog."));
-    mqForm->addRow (QString (), m_simUdp);
-
     m_showRecent = new QCheckBox (tr ("Show the Recent row (last completed QSOs)"), mq);
     m_showRecent->setToolTip (tr ("A tidy running list of your last completed QSOs under the slot strip, newest on the left. Also shown when Max QSOs is 1."));
     mqForm->addRow (QString (), m_showRecent);
@@ -248,7 +240,7 @@ namespace omnijt
     auto * dgLay = new QVBoxLayout (dg);
     m_diagEnabled = new QCheckBox (tr ("Enable local diagnostics"), dg);
     m_diagEnabled->setToolTip (tr ("Master switch for the diagnostics files in the JTverse diag folder."));
-    m_diagTxWav = new QCheckBox (tr ("Save TX WAV buffers (simulated TX audio)"), dg);
+    m_diagTxWav = new QCheckBox (tr ("Save TX WAV buffers"), dg);
     m_diagTxWav->setToolTip (tr ("Save the audio that would be transmitted each period as a WAV file, for checking the multi-stream signal."));
     m_diagRxWav = new QCheckBox (tr ("Save RX period WAVs (same as Save > All)"), dg);
     m_diagRxWav->setToolTip (tr ("Keep the received audio of every period as WAV files, like the Save > All menu option."));
@@ -476,8 +468,6 @@ namespace omnijt
   void JtverseSettingsTab::setValues (JtverseSettingsValues const& v)
   {
     m_maxQsos->setCurrentIndex (qBound (1, v.maxQsos, 3) - 1);
-    m_simulate->setChecked (v.simulate);
-    m_simUdp->setChecked (v.simSendUdpLog);
     m_alwaysDxcc->setChecked (v.priority.alwaysPrioritizeNeededDxcc);
     {
       int const di = m_dupeWindow->findData (sanitizeDupeWindowDays (v.dupeWindowDays));
@@ -532,8 +522,6 @@ namespace omnijt
   {
     JtverseSettingsValues v;
     v.maxQsos = m_maxQsos->currentIndex () + 1;
-    v.simulate = m_simulate->isChecked ();
-    v.simSendUdpLog = m_simUdp->isChecked ();
     v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
     v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
     v.showRecent = m_showRecent->isChecked ();

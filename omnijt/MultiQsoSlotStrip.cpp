@@ -52,7 +52,7 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   root->setContentsMargins (0, 0, 0, 0);
   root->setSpacing (6);
 
-  // Left header column: title, compact SIM/LogQ line, 4 alert lines.
+  // Left header column: title, compact log queue line, 4 alert lines.
   headerBox_ = new QFrame (topRow_);
   headerBox_->setFixedWidth (250);
   headerBox_->setFrameShape (QFrame::NoFrame);
@@ -350,16 +350,10 @@ void MultiQsoSlotStrip::setUseMiles (bool miles)
   useMiles_ = miles;
 }
 
-void MultiQsoSlotStrip::setSimulated (bool simulated)
-{
-  simulated_ = simulated;
-  refreshHeader ();
-}
-
-void MultiQsoSlotStrip::setLogQueuePending (int pending, int totalSimLogged)
+void MultiQsoSlotStrip::setLogQueuePending (int pending, int totalLogged)
 {
   queuePending_ = pending;
-  totalSimLogged_ = totalSimLogged;
+  totalLogged_ = totalLogged;
   refreshHeader ();
 }
 
@@ -368,11 +362,9 @@ void MultiQsoSlotStrip::refreshHeader ()
   headerLabel_->setText (QStringLiteral ("Multi-QSO (%1)").arg (slotCount_));
   if (dummyLoadBanner_) dummyLoadBanner_->setVisible (dummyLoadTestMode_);
   QString st;
-  if (simulated_) st += QStringLiteral ("SIM");
-  if (queuePending_ > 0 || totalSimLogged_ > 0)
+  if (queuePending_ > 0 || totalLogged_ > 0)
     {
-      if (!st.isEmpty ()) st += QStringLiteral ("  ");
-      st += QStringLiteral ("LogQ:%1 Sim:%2").arg (queuePending_).arg (totalSimLogged_);
+      st += QStringLiteral ("LogQ:%1 Logged:%2").arg (queuePending_).arg (totalLogged_);
     }
   statusLabel_->setText (st);
   statusLabel_->setVisible (!st.isEmpty ());
@@ -591,7 +583,6 @@ void MultiQsoSlotStrip::refreshRecent ()
       if (e.newDxcc) t += badge ("NEW DXCC", th.dxccBadge);
       else if (e.newBand) t += badge ("NEW BAND", th.bandBadge);
       if (e.newCall) t += badge ("NEW CALL", th.callBadge);
-      if (e.simulated) t += badge ("SIM", th.simBadge);
       chip->setText (t);
       QString const style = QStringLiteral (
         "QLabel { font-size: 10px; border: %1px solid %2; border-radius: 3px; padding: %3; "
@@ -809,7 +800,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
         }
       if (index == 0 && !cqMessage.empty ())
         {
-          c.txLabel->setText (QStringLiteral ("Would TX: %1").arg (QString::fromStdString (cqMessage)));
+          c.txLabel->setText (QStringLiteral ("TX: %1").arg (QString::fromStdString (cqMessage)));
         }
       else
         {
@@ -909,7 +900,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
     }
   else if (!slot.nextTxMessage.empty ())
     {
-      txText = QStringLiteral ("Would TX: %1  (try %2/3)")
+      txText = QStringLiteral ("TX: %1  (try %2/3)")
                  .arg (QString::fromStdString (slot.nextTxMessage))
                  .arg (slot.tries);
     }

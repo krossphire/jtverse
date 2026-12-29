@@ -29,8 +29,6 @@ namespace omnijt
   struct JtverseSettingsValues
   {
     int maxQsos {1};
-    bool simulate {false};
-    bool simSendUdpLog {false};
     PriorityConfig priority {PriorityConfig::defaults ()};
     DiagConfig diag;
     // alpha4
@@ -79,8 +77,6 @@ namespace omnijt
     QListWidgetItem * addRuleItem (PriorityRuleEntry const& e);
 
     QComboBox * m_maxQsos {nullptr};
-    QCheckBox * m_simulate {nullptr};
-    QCheckBox * m_simUdp {nullptr};
 
     QListWidget * m_dupeSkip {nullptr};
     QComboBox * m_dupeWindow {nullptr};

@@ -220,6 +220,15 @@ namespace omnijt
               if (eq <= 0) continue;
               QByteArray const key = trimmed.left (eq).trimmed ();
               if (isNeverPersistedTxKey (key)) continue;
+              {
+                QByteArray full = key.toLower ();
+                full.replace ('\\', '/');
+                QByteArray const prefix = curSec.toLower () + "/" + full;
+                if ((curSec.toLower () == "multiqso" && (full == "simulate" || full == "simsendudplog"))
+                    || full == "multiqso/simulate" || full == "multiqso/simsendudplog"
+                    || prefix.endsWith ("/multiqso/simulate") || prefix.endsWith ("/multiqso/simsendudplog"))
+                  continue;
+              }
 
               if (isJtverseOwnedSection (curSec))
                 {
