@@ -6966,6 +6966,8 @@ void MainWindow::guiUpdate()
 
 #if !OMNIJT_RX_ONLY
       bool allowPtt = true;
+      jtverseEndMultiTx ();
+      omnijt::multiTxHandoff ().beginPeriod ();
       m_useMultiStreamSentinelThisPeriod = false;
       m_multiTxPendingLog = false;
       if (!m_tune)
@@ -7013,6 +7015,7 @@ void MainWindow::guiUpdate()
       if (allowPtt)
         {
           setXIT (ui->TxFreqSpinBox->value ());
+          m_mqTx.active = m_useMultiStreamSentinelThisPeriod && !m_tune;
           m_config.transceiver_ptt (true); //Assert the PTT
           m_tx_when_ready = true;
         }
@@ -7273,6 +7276,7 @@ void MainWindow::guiUpdate()
                 ui->decodedTextBrowser2->displayTransmittedText (text, m_mode, freq,
                       m_bFastMode, m_TRperiod, false);
             }
+          m_mqTx.echoDue = false;
         }
       else write_all("Tx",m_currentMessage);
       if (!(m_useMultiStreamSentinelThisPeriod && !m_tune && !m_mqEchoStreams.empty ())
@@ -7411,6 +7415,7 @@ void MainWindow::guiUpdate()
                         m_bFastMode, m_TRperiod, false);
                 if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message);
               }
+            m_mqTx.initialEchoDone = true;
           }
         else if(!m_tune) write_all("Tx",m_currentMessage);
         if (!multiEcho && m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp)
@@ -7633,6 +7638,9 @@ void MainWindow::guiUpdate()
   }
   m_iptt0=g_iptt;
   m_btxok0=m_btxok;
+  jtverseFlushMultiTxEcho ();
+  // Refreshes at every period boundary and after any slot change (redraws only on change).
+  jtverseUpdateTxMarkers ();
 
   if(m_tci_audio) {
     Q_EMIT m_config.transceiver_volume(m_config.volume());
@@ -7714,6 +7722,7 @@ void MainWindow::startTx2()
 
 void MainWindow::stopTx()
 {
+  jtverseEndMultiTx ();
   m_multiTxPendingLog = false;
   m_multiTxStreams = 0;
   if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (0);
@@ -7737,6 +7746,7 @@ void MainWindow::stopTx()
 
 void MainWindow::stopTx2()
 {
+  jtverseEndMultiTx ();
   m_useMultiStreamSentinelThisPeriod = false;
   m_multiTxPendingLog = false;
   m_multiTxStreams = 0;
@@ -10846,6 +10856,7 @@ void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
       QTimer::singleShot (200, [=] {m_settings->setValue("TxFreq_old",ui->TxFreqSpinBox->value());});
   }
   if(m_specOp==SpecOp::FOX && !m_config.superFox()) QTimer::singleShot (50, [=] {m_TxFreqFox=n;});
+  jtverseUpdateTxMarkers ();
   statusUpdate ();
 }
 
@@ -11415,6 +11426,10 @@ int MainWindow::pendingXIT (int txFreqHz) const
 
 void MainWindow::setXIT(int n, Frequency base)
 {
+  if (m_mqTx.active && m_mqTx.retune && !m_mqTx.applying)
+    {
+      if (jtverseRetuneMultiTx (n, base)) return;
+    }
   if (m_transmitting && !m_config.tx_QSY_allowed ()) return;
   // If "CQ nnn ..." feature is active, set the proper Tx frequency
   if(m_config.split_mode () && ui->cbCQTx->isEnabled () && ui->cbCQTx->isVisible () &&
@@ -16821,6 +16836,8 @@ void MainWindow::setupMultiQsoUi ()
                }
            });
 
+  m_mqTxTimer.setInterval (10);
+  connect (&m_mqTxTimer, &QTimer::timeout, this, &MainWindow::jtversePollMultiTxRetune);
   m_multiQsoLogTimer.setInterval (250);
   connect (&m_multiQsoLogTimer, &QTimer::timeout, this, &MainWindow::drainMultiQsoLogQueue);
   m_multiQsoLogTimer.start ();
@@ -17136,6 +17153,7 @@ void MainWindow::runMultiQsoPeriod ()
       if (keep < static_cast<int> (txMsgs.size ())) txMsgs.resize (static_cast<std::size_t> (std::max (0, keep)));
     }
   m_pendingMultiStreamTxMsgs = txMsgs;
+  jtverseRememberPendingSlots ();
   jtverseSyncMultiUi (false);
 
   bool guardTrip = false;
@@ -17606,11 +17624,14 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
     }
 
   std::vector<std::string> txMsgs;
-  for (auto const& m : m_pendingMultiStreamTxMsgs)
+  std::vector<int> txSlots;
+  for (std::size_t pi = 0; pi < m_pendingMultiStreamTxMsgs.size (); ++pi)
     {
+      auto const& m = m_pendingMultiStreamTxMsgs[pi];
       if (!m.empty () && static_cast<int> (txMsgs.size ()) < maxQsos)
         {
           txMsgs.push_back (m);
+          txSlots.push_back (pi < m_mqPendingSlots.size () ? m_mqPendingSlots[pi] : 0);
         }
     }
   if (txMsgs.empty () && !jtverseMultiOwns ())
@@ -17726,6 +17747,24 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
       double const logical = specs[i].freqHz + static_cast<double> (pendingXIT (ui->TxFreqSpinBox->value ()));
       m_mqEchoStreams.emplace_back (txMsgs[i], logical);
     }
+  {
+    auto const fallbackSlots = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
+    txSlots.resize (txMsgs.size (), 0);
+    for (std::size_t i = 0; i < txSlots.size (); ++i)
+      if (txSlots[i] <= 0) txSlots[i] = fallbackSlots[i];
+    m_mqTx.slotIds = txSlots;
+    m_mqTx.messages = txMsgs;
+    m_mqTx.cfg = txcfg;
+    m_mqTx.txFreq = txFreq;
+    m_mqTx.xit = pendingXIT (txFreq);
+    m_mqTx.retune = maxQsos > 1;
+    m_mqTx.rejected = -1;
+    m_mqTx.pending = false;
+    m_mqTx.initialEchoDone = false;
+    m_mqTx.echoDue = false;
+    m_mqTx.logPrefix = QString ();
+    m_mqTx.logSuffix = QString ();
+  }
   m_pendingMultiStreamTxMsgs.clear ();
   m_multiTxStreams = txRes.numStreams;
   m_multiTxPendingLog = txRes.numStreams > 1;
@@ -17737,11 +17776,12 @@ bool MainWindow::prepareMultiStreamTxWaveform ()
       QString csvBand = band;
       csvBand.replace ('"', QString ());
       if (csvBand.contains (',')) csvBand = '"' + csvBand + '"';
-      m_multiTxLogLine = csvBand + "," + m_mode + "," + QString::number (static_cast<qint64> (m_freqNominal))
-        + "," + freqs.join (";") + "," + QString::number (txRes.numStreams)
+      m_mqTx.logPrefix = csvBand + "," + m_mode + "," + QString::number (static_cast<qint64> (m_freqNominal)) + ",";
+      m_mqTx.logSuffix = "," + QString::number (txRes.numStreams)
         + "," + c.toString (txRes.peakDbfs, 'f', 2)
         + "," + c.toString (txRes.perStreamPowerRelSingleDb, 'f', 2)
         + "," + QStringLiteral ("%1").arg (benchTx ? "dummy-load" : "normal");
+      m_multiTxLogLine = m_mqTx.logPrefix + freqs.join (";") + m_mqTx.logSuffix;
     }
 
   if (m_multiQsoStrip)

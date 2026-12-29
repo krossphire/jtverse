@@ -14,6 +14,7 @@
 #include <QVector>
 #include <QColor>
 #include <QToolTip>
+#include "omnijt/Alpha11Tx.hpp"
 
 #define VERT_DIVS 7	//specify grid screen divisions
 #define HORZ_DIVS 20
@@ -60,6 +61,8 @@ public:
   void setFsample(int n);
   void setNsps(double trperiod, int nsps);
   void setTxFreq(int n);
+  void setTxMarkers(std::vector<omnijt::TxMarker> const& markers);
+  std::vector<omnijt::TxMarker> const& txMarkers() const {return m_txMarkers;}
   void setMode(QString mode);
   void setSubMode(int n);
   void SetPercent2DScreen(int percent);
@@ -109,6 +112,7 @@ protected:
   void mouseMoveEvent(QMouseEvent * event) override;
   void mouseReleaseEvent (QMouseEvent * event) override;
   void mouseDoubleClickEvent (QMouseEvent * event) override;
+  void changeEvent(QEvent *event) override;
 
 private:
 
@@ -197,6 +201,11 @@ private:
   qint32  m_rxFreq;
   qint32  m_rxFreq0=0;
   qint32  m_txFreq;
+  std::vector<omnijt::TxMarker> m_txMarkers;   // display-only; empty = stock bracket
+  bool multiTxMarkers() const
+  {
+    return m_txMarkers.size() >= 2 && (m_mode=="FT8" or m_mode=="FT4") && !m_bSuperFox;
+  }
   qint32  m_fMin;
   qint32  m_fMax;
   qint32  m_startFreq;

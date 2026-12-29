@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QVariant>
 #include "WFPalette.hpp"
+#include "omnijt/Alpha11Tx.hpp"
 
 #define MAX_SCREENSIZE 2048
 
@@ -37,6 +38,7 @@ public:
   void   setFsample(int n);
   void   setPeriod(double trperiod, int nsps);
   void   setTxFreq(int n);
+  void   setTxMarkers(std::vector<omnijt::TxMarker> const& markers);
   void   setMode(QString mode);
   void   setSubMode(int n);
   bool   flatten();

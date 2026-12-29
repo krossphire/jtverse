@@ -9,6 +9,7 @@
 #include <QDebug>
 #include "qt_helpers.hpp"
 #include "commons.h"
+#include "omnijt/Theme.hpp"
 #include "moc_plotter.cpp"
 #include <fstream>
 #include <iostream>
@@ -138,6 +139,32 @@ void CPlotter::paintEvent(QPaintEvent *)                                // paint
     if(m_lastMouseX >= 0 && m_lastMouseX != x){
       painter.drawPixmap(m_lastMouseX, 0, m_HoverOverlayPixmap);
     }
+  }
+  if (multiTxMarkers()) {
+    // Slot numbers sit just below each bracket, at the top of the waterfall.
+    bool const dark = omnijt::isDarkTheme(this);
+    float const bw = m_mode=="FT4" ? 3*12000.0f/576.0f : 7*12000.0f/1920.0f;
+    QFont f(font());
+    f.setPixelSize(12);
+    f.setBold(true);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing,true);
+    painter.setFont(f);
+    for (auto const& mk : m_txMarkers) {
+      if (mk.freqHz + bw < m_startFreq || mk.freqHz > m_startFreq + m_fSpan) continue;
+      int const a=XfromFreq(float(mk.freqHz));
+      int const b=XfromFreq(float(mk.freqHz)+bw);
+      int const lw=16, lh=15;
+      int lx=(a+b)/2-lw/2;
+      lx=qBound(0,lx,qMax(0,width()-lw));
+      QRectF const r(lx,32,lw,lh);
+      painter.setPen(QPen(dark ? QColor(255,170,170) : QColor(255,255,255),1));
+      painter.setBrush(dark ? QColor(155,0,0) : QColor(183,28,28));
+      painter.drawRoundedRect(r,3,3);
+      painter.setPen(Qt::white);
+      painter.drawText(r,Qt::AlignCenter,QString::number(mk.slotNo));
+    }
+    painter.restore();
   }
   m_lastPaintedX = m_lastMouseX;
   m_paintEventBusy=false;
@@ -673,8 +700,19 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x1=XfromFreq(m_txFreq-0.5*bw); x2=XfromFreq(m_txFreq+0.5*bw);
     }
     if (m_bars) {
+      if (multiTxMarkers()) {
+        bool const dark = omnijt::isDarkTheme(this);
+        overPainter.setPen(dark ? QColor(255,92,92) : QColor(214,0,0));
+        for (auto const& mk : m_txMarkers) {
+          if (mk.freqHz + bw < m_startFreq || mk.freqHz > m_startFreq + m_fSpan) continue;
+          int const a=XfromFreq(float(mk.freqHz));
+          int const b=XfromFreq(float(mk.freqHz)+bw);
+          overPainter.drawLine(a,0,a,m_h); overPainter.drawLine(b,0,b,m_h);
+        }
+      } else {
       overPainter.setPen(Qt::red);                   // Tx bars
       overPainter.drawLine(x1,0,x1,m_h); overPainter.drawLine(x2,0,x2,m_h);
+      }
     }
   }
     if(m_mode=="JT9" or m_mode=="JT65" or m_mode.mid(0,4)=="WSPR" or m_mode=="Q65"
@@ -689,9 +727,38 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x2=XfromFreq(m_txFreq+0.5*bw);
     }
     // Draw the red goal post
+    if (multiTxMarkers()) {
+      // The frequency scale itself is white in both themes, so both use a deep red.
+      bool const dark = omnijt::isDarkTheme(this);
+      QPen const mp(dark ? QColor(176,0,0) : QColor(190,0,0), 3);
+      painter0.save();
+      painter0.setBackground(Qt::white);
+      painter0.setPen(mp);
+      // A white halo keeps the brackets distinct from the scale ticks.
+      painter0.setPen(QPen(Qt::white,5));
+      for (auto const& mk : m_txMarkers) {
+        if (mk.freqHz + bw < m_startFreq || mk.freqHz > m_startFreq + m_fSpan) continue;
+        int const a=XfromFreq(float(mk.freqHz));
+        int const b=XfromFreq(float(mk.freqHz)+bw);
+        painter0.drawLine(a,yTxTop,a,yTxTop+yh);
+        painter0.drawLine(a,yTxTop,b,yTxTop);
+        painter0.drawLine(b,yTxTop,b,yTxTop+yh);
+      }
+      painter0.setPen(mp);
+      for (auto const& mk : m_txMarkers) {
+        if (mk.freqHz + bw < m_startFreq || mk.freqHz > m_startFreq + m_fSpan) continue;
+        int const a=XfromFreq(float(mk.freqHz));
+        int const b=XfromFreq(float(mk.freqHz)+bw);
+        painter0.drawLine(a,yTxTop,a,yTxTop+yh);
+        painter0.drawLine(a,yTxTop,b,yTxTop);
+        painter0.drawLine(b,yTxTop,b,yTxTop+yh);
+      }
+      painter0.restore();
+    } else {
     painter0.drawLine(x1,yTxTop,x1,yTxTop+yh);
     painter0.drawLine(x1,yTxTop,x2,yTxTop);
     painter0.drawLine(x2,yTxTop,x2,yTxTop+yh);
+    }
   }
 
   QPainter hoverPainter(&m_HoverOverlayPixmap);
@@ -929,6 +996,29 @@ void CPlotter::setTxFreq(int n)                                 //setTxFreq
   m_txFreq=n;
   DrawOverlay();
   update();
+}
+
+void CPlotter::setTxMarkers(std::vector<omnijt::TxMarker> const& markers)
+{
+  std::vector<omnijt::TxMarker> next;
+  if (markers.size() >= 2) {
+    next.assign(markers.begin(), markers.begin() + std::min<std::size_t>(markers.size(),3));
+  }
+  if (next == m_txMarkers) return;
+  m_txMarkers.swap(next);
+  DrawOverlay();
+  update();
+}
+
+void CPlotter::changeEvent(QEvent *event)
+{
+  QFrame::changeEvent(event);
+  if (event->type()==QEvent::PaletteChange || event->type()==QEvent::StyleChange) {
+    if (!m_txMarkers.empty()) {
+      DrawOverlay();
+      update();
+    }
+  }
 }
 
 void CPlotter::setMode(QString mode)                            //setMode

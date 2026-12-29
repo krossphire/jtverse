@@ -46,6 +46,7 @@
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/LogQueue.hpp"
 #include "omnijt/MultiStreamTx.hpp"
+#include "omnijt/Alpha11Tx.hpp"
 #include "omnijt/DummyLoadBench.hpp"
 #include "omnijt/Diag.hpp"
 #include <QElapsedTimer>
@@ -1255,12 +1256,48 @@ private:
   // alpha9: multi-QSO operation with Auto CQ and Auto Call both off
   bool jtverseMultiOwns () const;
   void jtverseSyncMultiUi (bool rebuildTx);
+  void jtverseSyncMultiUiImpl (bool rebuildTx);
   void jtverseAddReleased (omnijt::PeriodResult const& res);
   void jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q);
   bool m_mqSession {false};
   bool m_mqWritingLiveLog {false};
   qint64 m_mqFirstPassMs {0};
   std::vector<omnijt::StreamSpec> m_mqEchoStreams;
+
+  // alpha11: waterfall markers and mid-TX frequency changes
+  void jtverseRememberPendingSlots ();
+  void jtverseUpdateTxMarkers ();
+  bool jtverseRetuneMultiTx (int n, Frequency base);
+  void jtversePollMultiTxRetune ();
+  void jtverseCommitMultiTxRetune ();
+  void jtverseFlushMultiTxEcho ();
+  void jtverseEndMultiTx ();
+  std::vector<int> m_mqPendingSlots;
+  QTimer m_mqTxTimer;
+  struct JtverseTxState
+  {
+    bool active {false};
+    bool retune {false};
+    bool applying {false};
+    int txFreq {0};
+    int xit {0};
+    int rejected {-1};
+    std::vector<int> slotIds;
+    std::vector<std::string> messages;
+    omnijt::MultiStreamTxConfig cfg;
+    bool initialEchoDone {false};
+    bool echoDue {false};
+    bool pending {false};
+    int pendingFreq {0};
+    int pendingXit {0};
+    Frequency pendingBase {0};
+    std::vector<omnijt::StreamSpec> pendingLogical;
+    std::vector<double> pendingAudio;
+    qint64 pendingSince {0};
+    QString logPrefix;
+    QString logSuffix;
+  };
+  JtverseTxState m_mqTx;
 
   bool m_showRecent {true};
   int m_recentCount {6};

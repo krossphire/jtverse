@@ -133,6 +133,8 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
       m_lateStartFadeLen = std::max (1u, m_frameRate / 100u);
     }
 
+  m_multiTxPlayer.start (m_frameRate, !m_tuning
+      && m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5);
   initialize (QIODevice::ReadOnly, channel);
   Q_EMIT stateChanged ((m_state = (synchronize && m_silentFrames) ?
                         Synchronizing : Active));
@@ -206,6 +208,7 @@ void Modulator::close ()
   m_twoToneFadeOutLen = 0;
   m_lateStartFadeLen = 0;
   m_lateStartFadePos = 0;
+  m_multiTxPlayer.stop ();
   AudioDevice::close ();
 }
 
@@ -407,6 +410,7 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
             if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
               constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
               float wf = (m_ic >= 0 && m_ic < kFoxWaveLen) ? foxcom_.wave[m_ic] : 0.0f;
+              wf = m_multiTxPlayer.sample (m_ic, wf);
               if (m_lateStartFadePos < m_lateStartFadeLen) {
                 double const phase = 0.5 * m_twoPi * static_cast<double> (m_lateStartFadePos)
                   / static_cast<double> (m_lateStartFadeLen);

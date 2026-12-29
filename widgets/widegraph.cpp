@@ -305,6 +305,11 @@ void WideGraph::setTxFreq(int n)                                   //setTxFreq
   ui->widePlot->setTxFreq(n);
 }
 
+void WideGraph::setTxMarkers(std::vector<omnijt::TxMarker> const& markers)
+{
+  ui->widePlot->setTxMarkers(markers);
+}
+
 void WideGraph::setMode(QString mode)                              //setMode
 {
   m_mode=mode;

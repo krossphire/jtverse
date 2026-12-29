@@ -626,6 +626,12 @@ bool MainWindow::jtverseMultiOwns () const
 void MainWindow::jtverseSyncMultiUi (bool rebuildTx)
 {
   if (!jtverseMultiOwns ()) return;
+  jtverseSyncMultiUiImpl (rebuildTx);
+  jtverseUpdateTxMarkers ();
+}
+
+void MainWindow::jtverseSyncMultiUiImpl (bool rebuildTx)
+{
   int const maxQsos = std::min (m_multiQsoSequencer.effectiveMaxQsos (), omnijt::MultiStreamTx::kMaxStreams);
   if (rebuildTx)
     {
@@ -641,6 +647,7 @@ void MainWindow::jtverseSyncMultiUi (bool rebuildTx)
           tx.resize (static_cast<std::size_t> (std::max (0, keep)));
         }
       m_pendingMultiStreamTxMsgs = tx;
+      jtverseRememberPendingSlots ();
       if (!tx.empty ()) m_lastTxPrepareFailBucket = -1;
     }
 

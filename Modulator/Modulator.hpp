@@ -5,6 +5,7 @@
 #include <QPointer>
 
 #include "Audio/AudioDevice.hpp"
+#include "omnijt/Alpha11Tx.hpp"
 
 class SoundOutput;
 
@@ -102,6 +103,7 @@ private:
   bool m_twoToneFadingOut {false};
   unsigned m_twoToneFadeOutPos {0};
   unsigned m_twoToneFadeOutLen {0};
+  omnijt::MultiTxPlayer m_multiTxPlayer;   // alpha11: separate buffers for mid-TX changes
 };
 
 #endif
