@@ -164,7 +164,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
     in.neededDxcc = !countryB4 && !looked_up.entity_name.isEmpty ();
     in.newCall = !callB4;
     bool callB4B = false, countryB4B = false;
-    m_logBook.match (from, m_mode, grid, looked_up, callB4B, countryB4B, gridB4, contB4, cqzB4, ituzB4, m_currentBand);
+    m_logBook.match (from, m_mode, grid, looked_up, callB4B, countryB4B, gridB4, contB4, cqzB4, ituzB4, jtverseBandNow ());
     in.neededDxccOnBand = !countryB4B && !looked_up.entity_name.isEmpty ();
     if (!grid.isEmpty () && !m_config.my_grid ().isEmpty ())
       {
@@ -189,7 +189,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
         {
           jtverseAlert (2, QStringLiteral ("Dupe %1: Logged %2. Click again to work").arg (base, ago));
           jtverseMarkDecodeLine (base, QStringLiteral ("DUPE? click again"));
-          m_multiQsoStrip->flashRecentChip (base);
+          if (m_multiQsoStrip) m_multiQsoStrip->flashRecentChip (base);
           return true;
         }
       dupeConfirmed = true;
@@ -227,7 +227,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
     case omnijt::ManualAddStatus::Invalid:
       break;
     }
-  if (dupeConfirmed && res.status != omnijt::ManualAddStatus::Invalid)
+  if (dupeConfirmed && res.status != omnijt::ManualAddStatus::Invalid && res.status != omnijt::ManualAddStatus::AlreadyActive)
     {
       jtverseAlert (2, QStringLiteral ("Dupe %1: added manually").arg (base));
     }

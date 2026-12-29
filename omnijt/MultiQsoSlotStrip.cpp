@@ -490,7 +490,7 @@ bool MultiQsoSlotStrip::eventFilter (QObject * watched, QEvent * event)
         }
       if (event->type () == QEvent::DragEnter || event->type () == QEvent::DragMove)
         {
-          auto * de = static_cast<QDragEnterEvent *> (event);
+          auto * de = static_cast<QDragMoveEvent *> (event);
           if (de->mimeData ()->hasText ()) { de->acceptProposedAction (); return true; }
         }
       if (event->type () == QEvent::Drop)

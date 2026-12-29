@@ -840,10 +840,10 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.freqHz = s.freqHz;
               q.timeOnUtcSec = s.timeOnUtcSec;
               q.timeOffUtcSec = nowUtcSec;
-              result.completed.push_back (q);
               q.newDxcc = s.neededDxcc;
               q.newBand = s.neededDxccOnBand;
               q.newCall = s.newCall;
+              result.completed.push_back (q);
               sessionWorked_.note (s.call, band, mode, nowUtcSec);
               heldLogged_.push_back (q);
               SequencerEventInfo ev;

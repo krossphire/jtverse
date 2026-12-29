@@ -20,6 +20,7 @@ class QLabel;
 class QHBoxLayout;
 class QTimer;
 class QDragEnterEvent;
+class QDragMoveEvent;
 class QDropEvent;
 
 namespace omnijt {

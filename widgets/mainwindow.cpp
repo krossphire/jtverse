@@ -16561,9 +16561,11 @@ QString mqAdifField (QString const& rec, QString const& name)
 
 void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
 {
-  if (m_multiQsoSequencer.maxQsos () <= 1)
+  bool const simActive4 = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
+  bool const autoActive4 = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
+  if (m_multiQsoSequencer.maxQsos () <= 1 || (!simActive4 && !autoActive4))
     {
-      // alpha4: still show the quiet WORKED tag when Max QSOs is 1.
+      // alpha4: still show the quiet WORKED tag when Max QSOs is 1 or the sequencer is idle.
       omnijt::DecodedInput tagIn;
       QString const mt = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
       if (!mt.isEmpty () && (m_mode == "FT8" || m_mode == "FT4") && omnijt::parseFt8Message (mt.toStdString (), tagIn))
@@ -16572,9 +16574,6 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt)
         }
       return;
     }
-  bool const simActive = (m_simMultiQsoCheck && m_simMultiQsoCheck->isChecked ());
-  bool const autoActive = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
-  if (!simActive && !autoActive) return;
 
   // Extract message text after the fixed decoder columns
   QString msgText = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
@@ -16987,9 +16986,22 @@ void MainWindow::refreshMultiQsoLogIndex ()
             }
           {
             // alpha4: latest worked time per base call, band and mode (qso_date + time_off/time_on).
+            QString const dOn = mqAdifField (rec, QStringLiteral ("qso_date"));
+            QString const tOn = mqAdifField (rec, QStringLiteral ("time_on"));
             QString t = mqAdifField (rec, QStringLiteral ("time_off"));
-            if (t.isEmpty ()) t = mqAdifField (rec, QStringLiteral ("time_on"));
-            int64_t const when = omnijt::adifUtc (mqAdifField (rec, QStringLiteral ("qso_date")).toStdString (), t.toStdString ());
+            QString dOff = mqAdifField (rec, QStringLiteral ("qso_date_off"));
+            if (t.isEmpty ()) { t = tOn; dOff = dOn; }
+            else if (dOff.isEmpty ())
+              {
+                dOff = dOn;
+                // time_off before time_on means the QSO ran past 0000 UTC.
+                if (!tOn.isEmpty () && t.left (4) < tOn.left (4))
+                  {
+                    QDate const dd = QDate::fromString (dOn, QStringLiteral ("yyyyMMdd"));
+                    if (dd.isValid ()) dOff = dd.addDays (1).toString (QStringLiteral ("yyyyMMdd"));
+                  }
+              }
+            int64_t const when = omnijt::adifUtc (dOff.toStdString (), t.toStdString ());
             if (when >= 0)
               {
                 m_mqWorkedIndex.note (call.toStdString (), mqAdifField (rec, QStringLiteral ("band")).toStdString (),
@@ -17133,13 +17145,15 @@ void MainWindow::applyJtverseSettingsTab ()
       if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (n);
     }
 
-  bool const rxWavChanged = (m_diagConfig.saveRxWav != v.diag.saveRxWav);
+  // Review fix: RX WAV recording follows Diagnostics enabled AND Save RX WAV.
+  bool const hadSaveRxWav = m_diagConfig.enabled && m_diagConfig.saveRxWav;
+  bool const wantSaveRxWav = v.diag.enabled && v.diag.saveRxWav;
   m_diagConfig = v.diag;
   omnijt::Diag::instance ().setConfig (m_diagConfig);
-  if (rxWavChanged)
+  if (hadSaveRxWav != wantSaveRxWav)
     {
-      if (m_diagConfig.saveRxWav && ui->actionSave_all) ui->actionSave_all->trigger ();
-      else if (!m_diagConfig.saveRxWav && ui->actionNone) ui->actionNone->trigger ();
+      if (wantSaveRxWav && ui->actionSave_all) ui->actionSave_all->trigger ();
+      else if (!wantSaveRxWav && ui->actionNone) ui->actionNone->trigger ();
     }
 
   if (m_settings)

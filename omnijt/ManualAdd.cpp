@@ -104,7 +104,15 @@ ManualAddResult MultiQsoSequencer::manualAdd (DecodedInput const& d, int rxPerio
   if (preferredSlot >= 0 && preferredSlot < maxQsos_)
     {
       auto& s = slots_[static_cast<size_t> (preferredSlot)];
-      if (otherCycle)
+      // If the target card holds the only active QSO, replacing it is allowed on either cycle.
+      int lockedOthers = -1;
+      for (auto const& o : slots_)
+        {
+          if (o.index == preferredSlot) continue;
+          if (!o.isEmpty () && o.step != QsoStep::Logged) { lockedOthers = o.txParity; break; }
+        }
+      bool const otherCycleDrag = (lockedOthers >= 0 && lockedOthers != p.txParity);
+      if (otherCycleDrag)
         {
           queue (true);
           return res;
