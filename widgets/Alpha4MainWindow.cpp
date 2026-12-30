@@ -556,7 +556,7 @@ void MainWindow::jtverseRunSingleAuto ()
         || (!m_singleLogged && (m_ntx == 1 || m_ntx == 6 || m_QSOProgress == CALLING));
       if (coldOrDone)
         {
-          if (!current.isEmpty () && !m_singleLogged && m_ntx == 1) jtverseAbandonSingle ();
+          if (!current.isEmpty () && !m_singleLogged && m_ntx == 1) jtverseReleaseSingle ();
           jtverseFinishWrapUp ();
           return;
         }

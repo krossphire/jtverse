@@ -822,7 +822,7 @@ void MainWindow::jtverseSetWrapUp (bool active)
   bool const noActiveReply = current.isEmpty () || m_ntx == 1 || m_ntx == 6 || m_QSOProgress == CALLING;
   if (noActiveReply)
     {
-      if (!current.isEmpty ()) jtverseAbandonSingle ();
+      if (!current.isEmpty ()) jtverseReleaseSingle ();
       jtverseFinishWrapUp ();
       return;
     }
