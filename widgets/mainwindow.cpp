@@ -17213,6 +17213,10 @@ void MainWindow::runMultiQsoPeriod ()
   m_pendingMultiStreamTxMsgs = txMsgs;
   jtverseRememberPendingSlots ();
   jtverseSyncMultiUi (false);
+  if (latePass && m_mqTx.active && m_useMultiStreamSentinelThisPeriod && !txMsgs.empty () && txMsgs != m_mqTx.messages)
+    {
+      jtverseRefreshActiveMultiTx (txMsgs);
+    }
 
   bool guardTrip = false;
   int clipped = 0;

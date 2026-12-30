@@ -1284,6 +1284,7 @@ private:
   void jtverseCommitMultiTxRetune ();
   void jtverseFlushMultiTxEcho ();
   void jtverseEndMultiTx ();
+  bool jtverseRefreshActiveMultiTx (std::vector<std::string> const& txMsgs);
   std::vector<int> m_mqPendingSlots;
 
   // alpha11: compact multi-QSO layout, finishing note, decode-pass dedupe.

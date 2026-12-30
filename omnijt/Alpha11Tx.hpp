@@ -95,6 +95,17 @@ namespace omnijt
     return out;
   }
 
+  // alpha14 item 5: allow rebuilding/swapping an active multi-stream TX waveform
+  // when a late decode pass arrives before audio starts or within stock late-start
+  // tolerance (2.5 s for FT8, 1.0 s for FT4, or within 1.5 s before period start).
+  inline bool canSwapLateMultiTx (bool audioStarted, double secInPeriod, double periodSec, bool isFt4)
+  {
+    if (!audioStarted) return true;
+    double const maxLate = isFt4 ? 1.0 : 2.5;
+    if (secInPeriod < 0.0 || periodSec <= 0.0) return false;
+    return secInPeriod <= maxLate || secInPeriod >= (periodSec - 1.5);
+  }
+
   struct ReplacementWave
   {
     std::vector<float> samples;

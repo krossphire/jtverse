@@ -254,6 +254,64 @@ void MainWindow::jtverseFlushMultiTxEcho ()
     }
 }
 
+// alpha14 item 5: when a late decode pass advances a slot after PTT/waveform prep,
+// rebuild the multi-stream waveform and hand it off lock-free via MultiTxHandoff.
+bool MainWindow::jtverseRefreshActiveMultiTx (std::vector<std::string> const& txMsgs)
+{
+#if !OMNIJT_RX_ONLY
+  if (!m_mqTx.active || m_mqTx.pending || !m_useMultiStreamSentinelThisPeriod || m_tune)
+    return false;
+  if (txMsgs.empty () || txMsgs == m_mqTx.messages)
+    return false;
+
+  bool const isFt4 = (m_mode == "FT4");
+  double const periodSec = isFt4 ? 7.5 : 15.0;
+  double const nowSec = static_cast<double> (QDateTime::currentMSecsSinceEpoch ()) / 1000.0;
+  double const secInPeriod = std::fmod (nowSec, periodSec);
+  if (!omnijt::canSwapLateMultiTx (m_transmitting, secInPeriod, periodSec, isFt4))
+    return false;
+
+  auto const audio = omnijt::clusterForTxFreq (txMsgs, m_mqTx.txFreq, m_mqTx.xit, m_mqTx.cfg.mode);
+  auto res = omnijt::MultiStreamTx::generate (audio, m_mqTx.cfg);
+  if (!m_txGate.checkBufferAndLatchClip (res))
+    return false;
+
+  if (m_txGate.dummyLoadTestMode)
+    saveDummyLoadWav (res.wavePcm16, res.sampleRate, res.numStreams, false);
+
+  omnijt::multiTxHandoff ().publish (std::move (res.waveFloat), false);
+
+  m_mqTx.messages = txMsgs;
+  m_mqTx.slotIds = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
+  m_mqEchoStreams = audio;
+  for (auto& s : m_mqEchoStreams) s.freqHz += static_cast<double> (m_mqTx.xit);
+  m_multiTxStreams = res.numStreams;
+  m_pendingMultiStreamTxMsgs.clear ();
+
+  if (m_mqTx.initialEchoDone)
+    {
+      for (auto const& stream : m_mqEchoStreams)
+        {
+          m_multiQsoSequencer.noteMultiTransmission (stream.message, qRound (stream.freqHz));
+        }
+      jtverseFlushRr73SentLogs ();
+      m_mqTx.echoDue = true;
+      jtverseFlushMultiTxEcho ();
+    }
+
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setTxReadout (
+        res.numStreams, res.perStreamPowerRelSingleDb, res.peakDbfs, true);
+    }
+  jtverseUpdateTxMarkers ();
+  return true;
+#else
+  Q_UNUSED (txMsgs);
+  return false;
+#endif
+}
+
 void MainWindow::jtverseEndMultiTx ()
 {
   if (!m_mqTx.active) return;

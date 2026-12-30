@@ -2,6 +2,7 @@
 // Portable unit tests for alpha14 items 1-6.
 
 #include "omnijt/Alpha11Ui.hpp"
+#include "omnijt/Alpha11Tx.hpp"
 #include "omnijt/MultiQsoSequencer.hpp"
 
 #include <iostream>
@@ -224,6 +225,48 @@ void testItem4_PrioritizeCallers ()
   }
 }
 
+
+void testItem5_LateReplySwap ()
+{
+  // Timing window checks
+  check (canSwapLateMultiTx (false, 5.0, 15.0, false), "before audio starts: always allowed");
+  check (canSwapLateMultiTx (true, 0.4, 15.0, false), "FT8 0.4 s into TX: allowed");
+  check (canSwapLateMultiTx (true, 2.5, 15.0, false), "FT8 2.5 s into TX: allowed");
+  check (!canSwapLateMultiTx (true, 3.0, 15.0, false), "FT8 3.0 s into TX: too late");
+  check (canSwapLateMultiTx (true, 14.2, 15.0, false), "FT8 0.8 s before period start (pre-keyed): allowed");
+  check (canSwapLateMultiTx (true, 0.8, 7.5, true), "FT4 0.8 s into TX: allowed");
+  check (!canSwapLateMultiTx (true, 1.5, 7.5, true), "FT4 1.5 s into TX: too late");
+
+  // VA3FDS 14:36:15 late-pass scenario: first pass had no VA3FDS reply, late pass brings K5PO VA3FDS -02
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (2);
+  seq.setMode (SequencerMode::Hunt);
+  seq.processPeriod ({ makeDecode ("CQ VA3FDS FN04", -6, 1527) }, 1, 143515, "20m", "FT8");
+  seq.noteMultiTransmission ("VA3FDS K5PO EM26", 1030);
+  auto rEarly = seq.processPeriod ({}, 1, 143628, "20m", "FT8");
+  check (rEarly.qsoSlots[0].nextTxMessage == "VA3FDS K5PO EM26", "early pass still queues Grid retry");
+
+  auto rLate = seq.processLateDecode ({ makeDecode ("K5PO VA3FDS -02", -11, 1527) }, 1, 143630, "20m", "FT8");
+  check (rLate.qsoSlots[0].step == QsoStep::RReport && rLate.qsoSlots[0].nextTxMessage == "VA3FDS K5PO R-06",
+         "late pass advances VA3FDS to R-06 immediately");
+
+  // Verify lock-free MultiTxHandoff swaps waveform without rig hold (rigChanges=false)
+  MultiTxHandoff handoff;
+  MultiTxPlayer player (handoff);
+  handoff.beginPeriod ();
+  player.start (48000, true);
+  std::vector<float> newWave (2400, 0.25f);
+  bool waitRig = handoff.publish (std::move (newWave), false);
+  check (!waitRig, "late message swap requires no rig hold");
+  // Play 1000 samples (> 10 ms fade-out + 10 ms fade-in at 48 kHz = 960 samples)
+  float last = 0.0f;
+  for (unsigned i = 0; i < 1200; ++i) last = player.sample (i, 0.5f);
+  check (std::fabs (last - 0.25f) < 0.01f, "MultiTxPlayer smoothly fades into late-swapped waveform");
+  player.stop ();
+  handoff.endPeriod ();
+}
+
 } // namespace
 
 int main ()
@@ -232,6 +275,7 @@ int main ()
   testItem2_HeaderSlotCountSync ();
   testItem3_WrapUpMode ();
   testItem4_PrioritizeCallers ();
+  testItem5_LateReplySwap ();
   std::cout << "test_alpha14: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }
