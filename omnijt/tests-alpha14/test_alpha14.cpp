@@ -53,11 +53,25 @@ void testItem1_DialMoveDebouncer ()
   check (deb.update (7073500, 11200) == 500, "downward 500 Hz move reports absolute delta 500");
 }
 
+
+void testItem2_HeaderSlotCountSync ()
+{
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (2);
+  check (seq.maxQsos () == 2 && seq.effectiveMaxQsos () == 2 && seq.qsoSlots ().size () == 2,
+         "setMaxQsos(2) sets effectiveMaxQsos and slots size to 2 immediately");
+  seq.setMaxQsos (3);
+  check (seq.maxQsos () == 3 && seq.effectiveMaxQsos () == 3 && seq.qsoSlots ().size () == 3,
+         "setMaxQsos(3) sets effectiveMaxQsos and slots size to 3 immediately");
+}
+
 } // namespace
 
 int main ()
 {
   testItem1_DialMoveDebouncer ();
+  testItem2_HeaderSlotCountSync ();
   std::cout << "test_alpha14: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

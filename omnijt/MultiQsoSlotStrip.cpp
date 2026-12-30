@@ -385,6 +385,9 @@ void MultiQsoSlotStrip::setLogQueuePending (int pending, int totalLogged)
 void MultiQsoSlotStrip::refreshHeader ()
 {
   headerLabel_->setText (QStringLiteral ("Multi-QSO (%1)").arg (slotCount_));
+  headerLabel_->adjustSize ();
+  headerLabel_->update ();
+  if (headerBox_) headerBox_->update ();
   if (dummyLoadBanner_) dummyLoadBanner_->setVisible (dummyLoadTestMode_);
   QString st;
   if (queuePending_ > 0 || totalLogged_ > 0)

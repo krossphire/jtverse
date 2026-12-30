@@ -16868,6 +16868,8 @@ void MainWindow::setupMultiQsoUi ()
                  m_multiQsoStrip->setSlotCount (displaySlots);
                  m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
                }
+             jtverseUpdateCompactLayout ();
+             jtverseUpdateTxMarkers ();
              if (n == 1 && !m_multiQsoSequencer.hasActiveSlots ())
                {
                  m_pendingMultiQsoDecodes.clear ();
@@ -17259,6 +17261,10 @@ void MainWindow::runMultiQsoPeriod ()
 
   if (m_multiQsoStrip)
     {
+      int const displaySlots = std::max (
+        m_multiQsoSequencer.maxQsos (), static_cast<int> (res.qsoSlots.size ()));
+      if (m_multiQsoStrip->slotCount () != displaySlots)
+        m_multiQsoStrip->setSlotCount (displaySlots);
       m_multiQsoStrip->setUseMiles (m_config.miles ());
       m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalLiveLogged);
       m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);
@@ -17574,7 +17580,10 @@ void MainWindow::applyJtverseSettingsTab ()
   else
     {
       m_multiQsoSequencer.setMaxQsos (n);
-      if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (n);
+      int const displaySlots = std::max (
+        n, static_cast<int> (m_multiQsoSequencer.qsoSlots ().size ()));
+      if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (displaySlots);
+      jtverseUpdateCompactLayout ();
     }
 
   // Review fix: RX WAV recording follows Diagnostics enabled AND Save RX WAV.
