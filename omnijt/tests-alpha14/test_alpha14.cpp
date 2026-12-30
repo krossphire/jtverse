@@ -66,12 +66,77 @@ void testItem2_HeaderSlotCountSync ()
          "setMaxQsos(3) sets effectiveMaxQsos and slots size to 3 immediately");
 }
 
+
+DecodedInput makeDecode (std::string const& msg, int snr = -10, int freq = 1000)
+{
+  DecodedInput d;
+  parseFt8Message (msg, d);
+  d.snr = snr;
+  d.freqHz = freq;
+  return d;
+}
+
+void testItem3_WrapUpMode ()
+{
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (3);
+  seq.setMode (SequencerMode::Hunt);
+
+  std::vector<DecodedInput> p1 = {
+    makeDecode ("CQ W1AW FN31", -5, 1000),
+    makeDecode ("CQ G3XYZ IO91", -12, 1200),
+  };
+  auto r1 = seq.processPeriod (p1, 1, 1000, "20m", "FT8");
+  check (r1.qsoSlots[0].call == "W1AW" && r1.qsoSlots[1].call == "G3XYZ", "wrap-up setup: 2 CQs picked");
+
+  seq.noteMultiTransmission ("W1AW K5PO EM26", 1000);
+  seq.noteMultiTransmission ("G3XYZ K5PO EM26", 1060);
+
+  std::vector<DecodedInput> p2 = {
+    makeDecode ("K5PO W1AW -08", -6, 1000),
+  };
+  auto r2 = seq.processPeriod (p2, 1, 1030, "20m", "FT8");
+  check (r2.qsoSlots[0].step == QsoStep::RReport && r2.qsoSlots[0].partnerReplied, "W1AW replied -> partnerReplied true");
+  check (r2.qsoSlots[1].step == QsoStep::Grid && !r2.qsoSlots[1].partnerReplied, "G3XYZ cold -> partnerReplied false");
+
+  seq.manualAdd (makeDecode ("CQ JA1AAA PM95", -14, 1500), 1, 1031, "20m", "FT8");
+  bool doneNow = seq.activateWrapUp (false);
+  check (!doneNow && seq.wrapUpActive (), "Wrap Up stays active while W1AW is live");
+  check (seq.qsoSlots ()[1].isEmpty (), "Cold slot G3XYZ abandoned immediately on Wrap Up");
+  check (!seq.hasNext () && seq.waitingCalls ().empty (), "Next and waiting callers cleared on Wrap Up");
+  check (seq.qsoSlots ()[0].call == "W1AW", "Replied slot W1AW kept during Wrap Up");
+
+  seq.noteMultiTransmission ("W1AW K5PO R-05", 1000);
+  std::vector<DecodedInput> p3 = {
+    makeDecode ("K5PO W1AW RR73", -6, 1000),
+    makeDecode ("CQ DL1BBB JO50", -4, 1400),
+    makeDecode ("K5PO F5CCC JN18", -7, 1600),
+  };
+  auto r3 = seq.processPeriod (p3, 1, 1060, "20m", "FT8");
+  check (r3.completed.size () == 1 && r3.completed[0].call == "W1AW", "W1AW completes and logs during Wrap Up");
+  check (r3.wrapUpDone && !seq.wrapUpActive (), "Wrap Up finishes and exits once last live slot completes");
+  check (r3.qsoSlots[1].isEmpty () && r3.qsoSlots[2].isEmpty (), "No new CQs or callers picked during Wrap Up");
+  check (r3.cqMessage.empty (), "No CQ emitted during Wrap Up");
+
+  seq.processPeriod ({ makeDecode ("CQ N0COLD EN34", -10, 1100) }, 1, 1100, "20m", "FT8");
+  check (seq.activateWrapUp (false), "Wrap Up with only cold slot finishes immediately");
+  check (!seq.wrapUpActive () && !seq.hasActiveSlots (), "Cold slot dropped and Wrap Up exited");
+
+  seq.setMode (SequencerMode::Run);
+  seq.processPeriod ({ makeDecode ("K5PO K1LIVE FN42", -5, 1100) }, 1, 1130, "20m", "FT8");
+  check (!seq.activateWrapUp (false) && seq.wrapUpActive (), "Wrap Up active for replied Run caller");
+  seq.clearActiveForQsy (1140, "20m", "FT8");
+  check (!seq.wrapUpActive (), "QSY clears Wrap Up state");
+}
+
 } // namespace
 
 int main ()
 {
   testItem1_DialMoveDebouncer ();
   testItem2_HeaderSlotCountSync ();
+  testItem3_WrapUpMode ();
   std::cout << "test_alpha14: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

@@ -245,6 +245,7 @@ int MultiQsoSequencer::bestCaller (int64_t nowUtcSec) const
 
 void MultiQsoSequencer::backfill (int64_t nowUtcSec, int preferredSlot)
 {
+  if (wrapUp_) return;
   promoteNext (nowUtcSec, nullptr);
   pruneCallers (nowUtcSec);
   for (int n = 0; n < maxQsos_; ++n)
@@ -615,10 +616,52 @@ bool MultiQsoSequencer::logAndMoveOn (int index, int64_t nowUtcSec,
   return true;
 }
 
+bool MultiQsoSequencer::activateWrapUp (bool singleMode)
+{
+  wrapUp_ = true;
+  clearNext ();
+  waitingCallers_.clear ();
+  if (singleMode)
+    {
+      return false;
+    }
+  for (size_t i = 0; i < slots_.size (); ++i)
+    {
+      auto& s = slots_[i];
+      if (!s.isEmpty () && s.step != QsoStep::Logged && !s.partnerReplied)
+        {
+          SequencerEventInfo ev;
+          ev.type = "abandon";
+          ev.slot = static_cast<int> (i);
+          ev.call = s.call;
+          ev.reason = "wrap-up: no reply yet";
+          ev.retries = s.tries;
+          ev.txParity = s.txParity;
+          emitEvent (ev);
+          int idx = s.index;
+          s = QsoSlot {};
+          s.index = idx;
+        }
+    }
+  pruneExtraSlots ();
+  if (!hasActiveSlots ())
+    {
+      wrapUp_ = false;
+      return true;
+    }
+  return false;
+}
+
+void MultiQsoSequencer::cancelWrapUp ()
+{
+  wrapUp_ = false;
+}
+
 std::vector<CompletedQso> MultiQsoSequencer::clearActiveForQsy (int64_t nowUtcSec,
                                                                std::string const& band,
                                                                std::string const& mode)
 {
+  wrapUp_ = false;
   auto completed = flushCompletedRr73Sent (nowUtcSec, band, mode);
   slots_.assign (static_cast<size_t> (maxQsos_), QsoSlot {});
   for (int i = 0; i < maxQsos_; ++i) slots_[static_cast<size_t> (i)].index = i;

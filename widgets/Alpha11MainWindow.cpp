@@ -514,6 +514,7 @@ void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason, QStrin
       refreshAlpha4Next ();
       m_multiQsoStrip->setTxReadout (0, 0.0, -120.0, false);
       m_multiQsoStrip->setMultiTxIndicator (0);
+      m_multiQsoStrip->setWrapUpActive (false);
     }
   jtverseUpdateTxMarkers ();
   jtverseUpdateCompactLayout ();
@@ -705,3 +706,69 @@ void MainWindow::jtverseMaybePlaceTx ()
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// alpha14 item 3: Wrap Up mode.
+
+void MainWindow::jtverseFinishWrapUp ()
+{
+  m_multiQsoSequencer.cancelWrapUp ();
+  if (m_auto) auto_tx_mode (false);
+  m_pendingMultiStreamTxMsgs.clear ();
+  m_mqPendingSlots.clear ();
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setWrapUpActive (false);
+      m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+      refreshAlpha4Next ();
+    }
+  jtverseUpdateTxMarkers ();
+  jtverseAlert (1, QStringLiteral ("Wrap-up done"));
+  statusBar ()->showMessage (QStringLiteral ("JTverse: Wrap-up done"), 8000);
+}
+
+void MainWindow::jtverseSetWrapUp (bool active)
+{
+  if (!active)
+    {
+      m_multiQsoSequencer.cancelWrapUp ();
+      if (m_multiQsoStrip) m_multiQsoStrip->setWrapUpActive (false);
+      jtverseAlert (0, QStringLiteral ("Wrap Up cancelled"));
+      return;
+    }
+
+  if (m_multiQsoSequencer.multiQsoPathActive ())
+    {
+      bool const doneNow = m_multiQsoSequencer.activateWrapUp (false);
+      if (m_multiQsoStrip)
+        {
+          m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+          refreshAlpha4Next ();
+        }
+      jtverseSyncMultiUi (true);
+      if (doneNow)
+        {
+          jtverseFinishWrapUp ();
+        }
+      else
+        {
+          if (m_multiQsoStrip) m_multiQsoStrip->setWrapUpActive (true);
+          jtverseAlert (1, QStringLiteral ("Wrap Up: finishing active QSOs"));
+        }
+      return;
+    }
+
+  // Max QSOs 1 (single-QSO mode)
+  QString current = ui->dxCallEntry->text ().trimmed ();
+  if (current.isEmpty ()) current = m_hisCall.trimmed ();
+  bool const noActiveReply = current.isEmpty () || m_ntx == 1 || m_ntx == 6 || m_QSOProgress == CALLING;
+  if (noActiveReply)
+    {
+      if (!current.isEmpty ()) jtverseAbandonSingle ();
+      jtverseFinishWrapUp ();
+      return;
+    }
+  m_multiQsoSequencer.activateWrapUp (true);
+  if (m_multiQsoStrip) m_multiQsoStrip->setWrapUpActive (true);
+  jtverseAlert (1, QStringLiteral ("Wrap Up: finishing %1").arg (current));
+}

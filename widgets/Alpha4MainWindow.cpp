@@ -165,6 +165,9 @@ void MainWindow::setupAlpha4 ()
         jtverseAlert (0, QStringLiteral ("Logged: %1").arg (QString::fromStdString (q.call)));
       }
   });
+  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::wrapUpToggled, this, [this] (bool active) {
+    jtverseSetWrapUp (active);
+  });
   connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::decodeDroppedOnSlot, this, [this] (int slot, QString const& line) {
     m_a4ArmPressMs = 0;
     jtverseManualPickLine (line, slot);
@@ -546,7 +549,20 @@ void MainWindow::jtverseRunSingleAuto ()
   QString current = ui->dxCallEntry->text ().trimmed ();
   if (current.isEmpty ()) current = m_hisCall.trimmed ();
 
-  if (!current.isEmpty ())
+  if (m_multiQsoSequencer.wrapUpActive ())
+    {
+      bool const coldOrDone = current.isEmpty ()
+        || (m_singleLogged && !(m_auto && (m_ntx == 4 || m_ntx == 5) && m_QSOProgress >= ROGERS))
+        || (!m_singleLogged && (m_ntx == 1 || m_ntx == 6 || m_QSOProgress == CALLING));
+      if (coldOrDone)
+        {
+          if (!current.isEmpty () && !m_singleLogged && m_ntx == 1) jtverseAbandonSingle ();
+          jtverseFinishWrapUp ();
+          return;
+        }
+    }
+
+    if (!current.isEmpty ())
     {
       if (m_singleLogged)
         {

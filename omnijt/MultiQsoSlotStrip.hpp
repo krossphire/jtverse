@@ -64,6 +64,8 @@ public:
   void setTwoToneActive (bool on);
   // alpha11: "Finishing N QSO(s)..." while extra slots drain after Max QSOs is lowered.
   void setFinishingNote (QString const& note);
+  void setWrapUpActive (bool active);
+  bool wrapUpActive () const { return wrapUpActive_; }
   QString finishingNote () const;
   QPushButton * twoToneButton () const { return twoToneButton_; }
 
@@ -74,6 +76,7 @@ Q_SIGNALS:
   void dropSlotRequested (int slot);
   void pauseSlotRequested (int slot);
   void logAndMoveOnRequested (int slot);
+  void wrapUpToggled (bool active);
   void decodeDroppedOnSlot (int slot, QString const& decodeLine);
   void recentChipActivated (QString const& call);
   void twoToneRequested (bool start);
@@ -102,6 +105,7 @@ private:
   void refreshRecent ();
   void refreshVisibility ();
   void showCardMenu (int slot, QPoint const& globalPos);
+  void showHeaderMenu (QPoint const& globalPos);
   int slotForWidget (QObject * w) const;
   bool darkTheme () const;
 
@@ -115,6 +119,8 @@ private:
   bool twoToneActive_ = false;
   QLabel * headerLabel_ = nullptr;
   QLabel * multiTxLabel_ = nullptr;
+  QPushButton * wrapUpButton_ = nullptr;
+  bool wrapUpActive_ = false;
   QLabel * statusLabel_ = nullptr;
   QLabel * finishingLabel_ = nullptr;
   QString finishingNote_;

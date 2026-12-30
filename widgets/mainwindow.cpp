@@ -16846,6 +16846,15 @@ void MainWindow::setupMultiQsoUi ()
   m_maxQsosCombo->setMaximumWidth (46);
   m_maxQsosCombo->setToolTip (tr ("Maximum simultaneous FT8/FT4 QSOs (1 = stock)"));
 
+  maxLabel->setContextMenuPolicy (Qt::CustomContextMenu);
+  connect (maxLabel, &QWidget::customContextMenuRequested, this, [this, maxLabel] (QPoint const& pos) {
+    QMenu menu (this);
+    QAction * wrap = menu.addAction (tr ("Wrap Up"));
+    wrap->setCheckable (true);
+    wrap->setChecked (m_multiQsoSequencer.wrapUpActive ());
+    if (menu.exec (maxLabel->mapToGlobal (pos)) == wrap)
+      jtverseSetWrapUp (!m_multiQsoSequencer.wrapUpActive ());
+  });
   ui->L_Buttons->addWidget (maxLabel);
   ui->L_Buttons->addWidget (m_maxQsosCombo);
 
@@ -17271,6 +17280,10 @@ void MainWindow::runMultiQsoPeriod ()
       refreshAlpha4Next ();
     }
   jtverseAddReleased (res);
+  if (res.wrapUpDone)
+    {
+      jtverseFinishWrapUp ();
+    }
   if (manualMulti && !m_transmitting && txMsgs.empty () && !m_multiQsoSequencer.hasMultiQsoWork ())
     {
       // All manual multi-QSO contacts are done. Don't fall back to an old stock message.

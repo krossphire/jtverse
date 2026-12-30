@@ -1305,6 +1305,8 @@ private:
   void jtverseCheckContextChange ();
   void jtverseClearSlotsOnContextChange (QString const& reason, QString const& prevBand,
                                          QString const& prevMode, Frequency prevDial);
+  void jtverseSetWrapUp (bool active);
+  void jtverseFinishWrapUp ();
   QToolButton * m_jtverseTabsToggle {nullptr};
   bool m_jtverseTabsCollapsed {true};
   bool m_jtverseControlsWasHidden {false};

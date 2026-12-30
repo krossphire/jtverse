@@ -178,6 +178,7 @@ struct QsoSlot {
   bool rr73Sent = false;    // alpha12: we transmitted RR73/RRR/73 to this station
   bool rReportSent = false; // alpha12: we transmitted R+report to this station
   bool logged = false;      // alpha12: already logged (slot may stay for courtesy RR73)
+  bool partnerReplied = false; // alpha14: true once partner sent us anything addressed to us
 
   bool isEmpty () const { return step == QsoStep::Empty; }
 };
@@ -229,6 +230,7 @@ struct PeriodResult {
   std::vector<std::string> droppedCalls;
   std::vector<std::string> bumpedCalls;
   std::string cqMessage;
+  bool wrapUpDone = false;
 };
 
 // Parse standard FT8/FT4 message text into DecodedInput fields (toCall,
@@ -356,7 +358,14 @@ public:
   // alpha12: clear active slots, Next queue and waiting callers on band/mode/dial QSY.
   // Completed RR73-sent QSOs are returned so the caller can log them; unfinished QSOs are not logged.
   // sessionWorked_ is preserved so completed QSOs stay dupes.
-  std::vector<CompletedQso> clearActiveForQsy (int64_t nowUtcSec,
+  // alpha14 item 3: Wrap Up mode. Drops cold (unreplied) slots, stops new picks,
+  // lets replied slots finish normally, then signals wrapUpDone.
+  // activateWrapUp() returns true if no live slots remain (finished immediately).
+  bool activateWrapUp (bool singleMode = false);
+  void cancelWrapUp ();
+  bool wrapUpActive () const { return wrapUp_; }
+
+    std::vector<CompletedQso> clearActiveForQsy (int64_t nowUtcSec,
                                                std::string const& band, std::string const& mode);
   // Log QSO completed through the stock dialog. Does not create another log entry.
   bool noteExternalLog (std::string const& call, std::string const& band, std::string const& mode,
@@ -444,6 +453,7 @@ private:
   std::string queueBand_, queueMode_;
   bool operatorManual_ = false;
   bool lateDecode_ = false;
+  bool wrapUp_ = false;
   void popNext (int index);
   void pruneCallers (int64_t nowUtcSec);
   int bestCaller (int64_t nowUtcSec) const;

@@ -488,6 +488,7 @@ void MultiQsoSequencer::setMaxTries (int maxTries)
 
 void MultiQsoSequencer::reset ()
 {
+  wrapUp_ = false;
   clearNext ();
   heldLogged_.clear ();
   slots_.resize (static_cast<size_t> (maxQsos_));
@@ -693,12 +694,14 @@ void MultiQsoSequencer::fillSlot (QsoSlot& slot,
 
   if (mode_ == SequencerMode::Hunt)
     {
+      slot.partnerReplied = false;
       slot.step = QsoStep::Grid;
       slot.nextTxMessage = slot.call + " " + myCall_ + " " + myGrid_;
     }
   else
     {
       // Run mode: caller answered our CQ
+      slot.partnerReplied = true;
       if (c.kind == MessageKind::Report)
         {
           slot.rptRcvd = c.report;
@@ -879,7 +882,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 
   // alpha4: a manual pick waiting in Next takes the first slot that frees up.
   // alpha9: callers left over from earlier periods are retained as well.
-  if (multi)
+  if (multi && !wrapUp_)
     {
       promoteNext (nowUtcSec, &result);
       for (int i = 0; i < slotCount; ++i)
@@ -887,7 +890,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           { newlyPlaced[static_cast<size_t> (i)] = true; slots_[static_cast<size_t> (i)].fresh = false; }
       // Previously waiting callers get priority-ordered access along with new ones below.
     }
-  else promoteNext (nowUtcSec, &result);
+  else if (!wrapUp_) promoteNext (nowUtcSec, &result);
 
   // alpha12 item 7: on a late decode pass of the same period, if a station in an
   // active slot (not yet transmitted to) decoded with a better SNR, update its
@@ -932,6 +935,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           if (s.isEmpty () || s.step == QsoStep::Logged) continue;
           if (normalizeCall (s.call) != from) continue;
 
+          s.partnerReplied = true;
           s.snr = d.snr;
           s.freqHz = d.freqHz;
           s.timeOffUtcSec = nowUtcSec;
@@ -1122,7 +1126,50 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
-  // Determine required TX parity if any active slots exist (Hunt mode keeps
+  // alpha14 item 3: in Wrap Up mode, drop any unreplied slot, skip all new picks
+  // and CQ, and signal wrapUpDone once every remaining live slot finishes.
+  if (wrapUp_)
+    {
+      for (int i = 0; i < slotCount; ++i)
+        {
+          auto& s = slots_[static_cast<size_t> (i)];
+          if (!s.isEmpty () && s.step != QsoStep::Logged && !s.partnerReplied)
+            {
+              SequencerEventInfo ev;
+              ev.type = "abandon";
+              ev.slot = i;
+              ev.call = s.call;
+              ev.reason = "wrap-up: no reply yet";
+              ev.retries = s.tries;
+              ev.txParity = s.txParity;
+              result.droppedCalls.push_back (s.call);
+              emitEvent (ev);
+              int idx = s.index;
+              s = QsoSlot {};
+              s.index = idx;
+            }
+        }
+      pruneExtraSlots ();
+      if (!hasActiveSlots ())
+        {
+          wrapUp_ = false;
+          result.wrapUpDone = true;
+        }
+      if (!lateDecode_) lastSnr_.clear ();
+      for (auto const& d : decodes)
+        {
+          std::string const from = stripBrackets (d.fromCall);
+          if (!from.empty ())
+            {
+              auto it = lastSnr_.find (from);
+              if (it == lastSnr_.end () || d.snr > it->second) lastSnr_[from] = d.snr;
+            }
+        }
+      result.qsoSlots = slots_;
+      return result;
+    }
+
+    // Determine required TX parity if any active slots exist (Hunt mode keeps
   // all slots on the same TX parity).
   int lockedTxParity = -1;
   for (auto const& s : slots_)
@@ -1560,6 +1607,7 @@ SingleDecision MultiQsoSequencer::processSingle (std::vector<DecodedInput> const
           s.step = next;
           singleTxCount_ = 0;
         }
+      if (s.step != QsoStep::Empty && s.step != QsoStep::Grid) s.partnerReplied = true;
     }
 
   std::vector<DecodedInput> feed = decodes;

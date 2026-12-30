@@ -84,7 +84,20 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   multiTxLabel_->hide ();
   titleRow->addWidget (multiTxLabel_);
   titleRow->addStretch (1);
+  wrapUpButton_ = new QPushButton (tr ("Wrap Up"), headerBox_);
+  wrapUpButton_->setObjectName (QStringLiteral ("jtWrapUpButton"));
+  wrapUpButton_->setCheckable (true);
+  wrapUpButton_->setFixedHeight (18);
+  wrapUpButton_->setCursor (Qt::PointingHandCursor);
+  wrapUpButton_->setToolTip (tr (
+    "Stop taking new QSOs, drop unanswered calls, finish QSOs already in progress, then disable TX. Click again to cancel."));
+  connect (wrapUpButton_, &QPushButton::clicked, this, [this] (bool checked) {
+    Q_EMIT wrapUpToggled (checked);
+  });
+  titleRow->addWidget (wrapUpButton_);
   hb->addLayout (titleRow);
+  headerBox_->installEventFilter (this);
+  headerLabel_->installEventFilter (this);
   statusLabel_ = new QLabel (headerBox_);
   hb->addWidget (statusLabel_);
   finishingLabel_ = new QLabel (headerBox_);
@@ -163,6 +176,7 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   rr->setSpacing (4);
   recentTitle_ = new QLabel (QStringLiteral ("Recent:"), recentRow_);
   recentTitle_->setObjectName (QStringLiteral ("jtRecentTitle"));
+  recentTitle_->installEventFilter (this);
   rr->addWidget (recentTitle_);
   recentEmpty_ = new QLabel (tr ("No QSOs yet this session"), recentRow_);
   recentEmpty_->setObjectName (QStringLiteral ("jtRecentEmpty"));
@@ -389,6 +403,26 @@ void MultiQsoSlotStrip::refreshHeader ()
   headerLabel_->update ();
   if (headerBox_) headerBox_->update ();
   if (dummyLoadBanner_) dummyLoadBanner_->setVisible (dummyLoadTestMode_);
+  if (wrapUpButton_)
+    {
+      wrapUpButton_->setVisible (slotCount_ > 1);
+      QSignalBlocker b (wrapUpButton_);
+      wrapUpButton_->setChecked (wrapUpActive_);
+      if (wrapUpActive_)
+        {
+          wrapUpButton_->setStyleSheet (QStringLiteral (
+            "#jtWrapUpButton { background-color: #d97706; color: #ffffff; font-weight: bold; "
+            "font-size: 9px; padding: 1px 6px; border: 1px solid #f59e0b; border-radius: 2px; }"));
+        }
+      else
+        {
+          Theme const th = themeOf (this);
+          wrapUpButton_->setStyleSheet (QStringLiteral (
+            "#jtWrapUpButton { background-color: %1; color: %2; font-size: 9px; "
+            "padding: 1px 6px; border: 1px solid %3; border-radius: 2px; }")
+            .arg (th.cardBg, th.text, th.border));
+        }
+    }
   QString st;
   if (queuePending_ > 0 || totalLogged_ > 0)
     {
@@ -665,6 +699,23 @@ int MultiQsoSlotStrip::slotForWidget (QObject * w) const
   return -1;
 }
 
+void MultiQsoSlotStrip::setWrapUpActive (bool active)
+{
+  if (wrapUpActive_ == active) return;
+  wrapUpActive_ = active;
+  refreshHeader ();
+}
+
+void MultiQsoSlotStrip::showHeaderMenu (QPoint const& globalPos)
+{
+  QMenu menu (this);
+  QAction * wrap = menu.addAction (tr ("Wrap Up"));
+  wrap->setCheckable (true);
+  wrap->setChecked (wrapUpActive_);
+  QAction * chosen = menu.exec (globalPos);
+  if (chosen == wrap) Q_EMIT wrapUpToggled (!wrapUpActive_);
+}
+
 void MultiQsoSlotStrip::showCardMenu (int slot, QPoint const& globalPos)
 {
   if (slot < 0 || slot >= slotCount_) return;
@@ -684,6 +735,16 @@ void MultiQsoSlotStrip::showCardMenu (int slot, QPoint const& globalPos)
 
 bool MultiQsoSlotStrip::eventFilter (QObject * watched, QEvent * event)
 {
+  if (event->type () == QEvent::MouseButtonRelease
+      && (watched == headerBox_ || watched == headerLabel_ || watched == recentTitle_))
+    {
+      auto * me = static_cast<QMouseEvent *> (event);
+      if (me->button () == Qt::RightButton)
+        {
+          showHeaderMenu (me->globalPos ());
+          return true;
+        }
+    }
   if (event->type () == QEvent::MouseButtonDblClick)
     {
       for (auto * chip : chips_)
