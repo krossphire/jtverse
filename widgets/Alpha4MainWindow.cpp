@@ -269,9 +269,19 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
       }
   }
 
+  // If the station is already in a slot or in Next, skip dupe arming so the
+  // operator gets "Already in slot/Next" instead of a confusing DUPE warning.
+  std::string const baseStd = base.toStdString ();
+  bool alreadyInSequencer = false;
+  for (auto const& s : m_multiQsoSequencer.qsoSlots ())
+    if (!s.isEmpty () && omnijt::normalizeCall (s.call) == baseStd) { alreadyInSequencer = true; break; }
+  if (!alreadyInSequencer)
+    for (auto const& w : m_multiQsoSequencer.waitingCalls ())
+      if (omnijt::normalizeCall (w) == baseStd) { alreadyInSequencer = true; break; }
+
   // Manual dupe rule: fixed 24 h window, independent of the automation window.
   int64_t const last = jtverseLastWorked (from);
-  bool const manualDupe = m_multiQsoSequencer.manualNeedsDupeArm (in, last, now);   // never for CQ POTA stations
+  bool const manualDupe = !alreadyInSequencer && m_multiQsoSequencer.manualNeedsDupeArm (in, last, now);   // never for CQ POTA stations
   bool dupeConfirmed = false;
   if (manualDupe)
     {
