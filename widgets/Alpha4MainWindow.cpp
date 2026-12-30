@@ -719,11 +719,11 @@ void MainWindow::jtverseSyncMultiUiImpl (bool rebuildTx)
   if (txParity < 0)
     for (auto const& s : m_multiQsoSequencer.qsoSlots ())
       if (!s.nextTxMessage.empty ()) { txParity = s.txParity; break; }
-  bool const manual = !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ();
-  if (manual && txParity >= 0 && !m_transmitting)
+  // Keep Tx even/1st aligned with active slots' locked TX parity (unless operator locked TxFirst).
+  if (txParity >= 0 && !m_transmitting && !m_TxFirstLock)
     {
       bool const first = txParity == 0;
-      ui->txFirstCheckBox->setChecked (first);
+      if (ui->txFirstCheckBox->isChecked () != first) ui->txFirstCheckBox->setChecked (first);
       m_txFirst = first;
     }
 }

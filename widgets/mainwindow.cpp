@@ -17176,11 +17176,13 @@ void MainWindow::runMultiQsoPeriod ()
   jtverseEnqueueCompleted (res.completed);
 
   // Collect sequencer TX messages (capped to min(maxQsos, 3)) for the upcoming TX period.
+  // Only queue slots whose txParity matches the upcoming TX cycle so we never QRM a partner's RX/TX cycle.
   std::vector<std::string> txMsgs;
   int const cap = std::min (maxQsos, omnijt::MultiStreamTx::kMaxStreams);
+  int const upcomingTxParity = (rxParityNow == 0) ? 1 : 0;
   for (auto const& s : res.qsoSlots)
     {
-      if (!s.nextTxMessage.empty () && static_cast<int> (txMsgs.size ()) < cap)
+      if (!s.paused && s.txParity == upcomingTxParity && !s.nextTxMessage.empty () && static_cast<int> (txMsgs.size ()) < cap)
         {
           txMsgs.push_back (s.nextTxMessage);
         }
