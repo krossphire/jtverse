@@ -10,6 +10,8 @@ add_executable (test_alpha12
   ../LogQueue.cpp
   ../MultiQsoSequencer.cpp
   ../ManualAdd.cpp
+  ../MultiStreamTx.cpp
 )
+target_compile_definitions (test_alpha12 PRIVATE OMNIJT_RX_ONLY=1)
 
 target_include_directories (test_alpha12 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../..)

@@ -5,6 +5,8 @@
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/LogQueue.hpp"
 #include "omnijt/Alpha11Ui.hpp"
+#include "omnijt/ClearSpot.hpp"
+#include "omnijt/MultiStreamTx.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -303,6 +305,128 @@ static void testReview_DropLoggedCourtesySlot ()
   check (seq.heldLoggedQsos ().empty (), "review: heldLogged cleared after drop");
 }
 
+static void testAlpha13_LoggingGuardsAndCourtesyTermination ()
+{
+  // H1: Stray 73 at RReport before we sent R+report must not log a live QSO.
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (2);
+  seq.setMode (SequencerMode::Hunt);
+
+  seq.processPeriod ({makeDecode ("CQ W1TEST FN42", -8, 1200, 0)}, 0, 50000, "20m", "FT8");
+  seq.noteMultiTransmission ("W1TEST K5PO EM26", 1500);
+  seq.processPeriod ({makeDecode ("K5PO W1TEST -10", -9, 1200, 0)}, 0, 50030, "20m", "FT8");
+  check (seq.qsoSlots ()[0].step == QsoStep::RReport && !seq.qsoSlots ()[0].rReportSent,
+         "a13-H1: Hunt slot at RReport before R+report TX");
+  auto stray73 = seq.processPeriod ({makeDecode ("K5PO W1TEST 73", -9, 1200, 0)}, 0, 50060, "20m", "FT8");
+  check (stray73.completed.empty () && !seq.qsoSlots ()[0].logged,
+         "a13-H1: stray 73 before our R+report TX does not log QSO");
+
+  // H1: canLogAndMoveOn must stay false when caller opens directly with R+report and we haven't TX'd report.
+  MultiQsoSequencer seq2;
+  seq2.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq2.setMaxQsos (2);
+  seq2.setMode (SequencerMode::Run);
+  seq2.processPeriod ({makeDecode ("K5PO K2EARLY R-11", -7, 1300, 0)}, 0, 60000, "20m", "FT8");
+  check (seq2.qsoSlots ()[0].step == QsoStep::RR73 && !MultiQsoSequencer::canLogAndMoveOn (seq2.qsoSlots ()[0]),
+         "a13-H1: Log and Move On disabled at RR73 until our report/R-report has been transmitted");
+
+  // C1 proof + H5 txFreqHz + M1 noteExternalLog no-duplicate:
+  // After immediate RR73 logging, repeated R+report from partner must still stop at maxTries_ == 3.
+  MultiQsoSequencer seq3;
+  seq3.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq3.setMaxQsos (2);
+  seq3.setMode (SequencerMode::Run);
+  seq3.processPeriod ({makeDecode ("K5PO N3RPT EM10", -6, 1400, 0)}, 0, 70000, "20m", "FT8");
+  seq3.noteMultiTransmission ("N3RPT K5PO -06", 1560);
+  seq3.processPeriod ({makeDecode ("K5PO N3RPT R-12", -6, 1400, 0)}, 0, 70030, "20m", "FT8");
+  seq3.noteMultiTransmission ("N3RPT K5PO RR73", 1560);
+  auto flushed = seq3.flushCompletedRr73Sent (70045, "20m", "FT8");
+  check (flushed.size () == 1 && flushed[0].txFreqHz == 1560,
+         "a13-H5: flushed RR73 QSO carries actual per-stream txFreqHz (1560)");
+  check (seq3.qsoSlots ()[0].logged && seq3.qsoSlots ()[0].tries == 1,
+         "a13-C1: slot logged at try 1");
+
+  // Partner repeats R-12 on tries 2 and 3; courtesy RR73 must increment and release after 3 tries.
+  seq3.processPeriod ({makeDecode ("K5PO N3RPT R-12", -6, 1400, 0)}, 0, 70060, "20m", "FT8");
+  check (seq3.qsoSlots ()[0].tries == 2, "a13-C1: courtesy RR73 advances to try 2 on repeated R-12");
+  seq3.noteMultiTransmission ("N3RPT K5PO RR73", 1560);
+  seq3.processPeriod ({makeDecode ("K5PO N3RPT R-12", -6, 1400, 0)}, 0, 70090, "20m", "FT8");
+  check (seq3.qsoSlots ()[0].tries == 3, "a13-C1: courtesy RR73 advances to try 3 on repeated R-12");
+  seq3.noteMultiTransmission ("N3RPT K5PO RR73", 1560);
+  auto done = seq3.processPeriod ({makeDecode ("K5PO N3RPT R-12", -6, 1400, 0)}, 0, 70120, "20m", "FT8");
+  check (seq3.qsoSlots ()[0].isEmpty (), "a13-C1: courtesy RR73 slot frees after maxTries (3)");
+  check (done.released.size () == 1 && done.released[0].call == "N3RPT",
+         "a13-C1: courtesy RR73 releases once to Recent");
+  check (done.completed.empty () && done.droppedCalls.empty (),
+         "a13-C1: no double-log and no abandon on courtesy termination");
+
+  // M1: noteExternalLog on an already-logged courtesy RR73 slot must not duplicate heldLogged_.
+  MultiQsoSequencer seq4;
+  seq4.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq4.setMaxQsos (2);
+  seq4.setMode (SequencerMode::Run);
+  seq4.processPeriod ({makeDecode ("K5PO K4EXT EM10", -5, 1100, 0)}, 0, 75000, "20m", "FT8");
+  seq4.noteMultiTransmission ("K4EXT K5PO -05", 1620);
+  seq4.processPeriod ({makeDecode ("K5PO K4EXT R-09", -5, 1100, 0)}, 0, 75030, "20m", "FT8");
+  seq4.noteMultiTransmission ("K4EXT K5PO RR73", 1620);
+  seq4.flushCompletedRr73Sent (75045, "20m", "FT8");
+  check (seq4.heldLoggedQsos ().size () == 1, "a13-M1: one entry in heldLogged after RR73 flush");
+  seq4.noteExternalLog ("K4EXT", "20m", "FT8", 75050);
+  check (seq4.heldLoggedQsos ().size () == 1, "a13-M1: noteExternalLog does not duplicate heldLogged entry");
+}
+
+static void testAlpha13_PassbandClearSpotSteadySnrAndCqParity ()
+{
+  // H3: FT4 3-stream cluster upper tones stay <= 2750 Hz, floor >= 250 Hz.
+  auto ft4Offsets = MultiStreamTx::defaultClusterOffsets (2700.0, 3, TxMode::FT4);
+  check (ft4Offsets.size () == 3 && ft4Offsets[2] + 90.0 <= 2750.0 + 1e-6,
+         "a13-H3: FT4 3-stream cluster upper signal edge stays within 2750 Hz ceiling");
+  auto ft8Low = MultiStreamTx::defaultClusterOffsets (150.0, 2, TxMode::FT8);
+  check (ft8Low.size () == 2 && ft8Low[0] >= 250.0 - 1e-6,
+         "a13-H3: FT8 cluster lower edge stays >= 250 Hz floor");
+
+  // H3: ClearSpot FT4 symmetric 25 Hz guard band on 90 Hz signal width.
+  ClearSpotInput csIn;
+  csIn.streams = 1;
+  csIn.spacingHz = 100.0; // FT4: sigW = 90 Hz
+  SpotDecode ft4Dec;
+  ft4Dec.freqHz = 1000.0; // occupies [1000, 1090]
+  check (clearSpotDecodeOverlap (csIn, {ft4Dec}, 1105.0),
+         "a13-H3: FT4 clear-spot detects 15 Hz upper guard overlap");
+  check (!clearSpotDecodeOverlap (csIn, {ft4Dec}, 1120.0),
+         "a13-H3: FT4 clear-spot allows 30 Hz guard separation");
+
+  // M3: SteadySnr preserves previous period baseline across late decode pass.
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (1);
+  seq.setMode (SequencerMode::Hunt);
+  PriorityConfig pcfg; pcfg.alwaysPrioritizeNeededDxcc = false; pcfg.rules = { PriorityRuleEntry (PriorityRule::SteadySnr, true) }; seq.setPriorityConfig (pcfg);
+  seq.processPeriod ({makeDecode ("CQ W1STDY EM10", -10, 1100, 0)}, 0, 80000, "20m", "FT8");
+  seq.clearActiveForQsy (80001, "20m", "FT8");
+  // Re-establish baseline in period 1, then run an unrelated late decode pass:
+  seq.processPeriod ({makeDecode ("W9ZZZ W1STDY -10", -10, 1100, 0)}, 0, 80030, "20m", "FT8");
+  seq.processLateDecode ({makeDecode ("W9ZZZ K9OTHER -05", -5, 1300, 0)}, 0, 80032, "20m", "FT8");
+  // Next period: W1STDY (steady -10 -> -10, diff 0) vs W2JUMP (no baseline) calling CQ.
+  auto p2 = seq.processPeriod ({
+    makeDecode ("CQ W2JUMP EM20", -10, 1200, 0),
+    makeDecode ("CQ W1STDY EM10", -10, 1100, 0)
+  }, 0, 80060, "20m", "FT8");
+  check (p2.qsoSlots[0].call == "W1STDY",
+         "a13-M3: SteadySnr prefers steady station after unrelated late decode pass");
+
+  // M4: Run-mode cqMessage suppressed on wrong TX parity when a slot is locked.
+  MultiQsoSequencer seqCq;
+  seqCq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seqCq.setMaxQsos (2);
+  seqCq.setMode (SequencerMode::Run);
+  auto rEvenRx = seqCq.processPeriod ({makeDecode ("K5PO W5LOCK EM10", -7, 1200, 0)}, 0, 90000, "20m", "FT8");
+  check (!rEvenRx.cqMessage.empty (), "a13-M4: cqMessage allowed on matching TX parity with free slot");
+  auto rOddRx = seqCq.processPeriod ({}, 1, 90015, "20m", "FT8");
+  check (rOddRx.cqMessage.empty (), "a13-M4: cqMessage suppressed on mismatched TX parity");
+}
+
 int main ()
 {
   testItem3_QsyClearsSlots ();
@@ -313,6 +437,8 @@ int main ()
   testItem7_LatePassSnrSync_Kb3z ();
   testReview_ImmediateRr73LogAndQsy ();
   testReview_DropLoggedCourtesySlot ();
+  testAlpha13_LoggingGuardsAndCourtesyTermination ();
+  testAlpha13_PassbandClearSpotSteadySnrAndCqParity ();
   std::printf ("alpha12 tests: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
