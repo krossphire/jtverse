@@ -79,8 +79,8 @@ int main()
   {
     auto a=clusterForTxFreq({"A","B","C"},2900,0,TxMode::FT8);
     auto mk=makeTxMarkers(3,a,{1,2,3});
-    check(mk.size()==3 && mk[0].freqHz==2630 && mk[1].freqHz==2690 && mk[2].freqHz==2750,
-          "Split None at 2900 Hz shows the cluster shifted down to 2630/2690/2750");
+    check(mk.size()==3 && mk[0].freqHz==2580 && mk[1].freqHz==2640 && mk[2].freqHz==2700,
+          "Split None at 2900 Hz shows the cluster shifted down to 2580/2640/2700 (upper edge 2750 Hz)");
     check(makeTxMarkers(1,a,{1,2,3}).empty(),"Max QSOs 1 uses the stock bracket");
     std::vector<StreamSpec> one={StreamSpec("CQ K5PO EM26",900)};
     check(makeTxMarkers(3,one,{1}).empty(),"single stream uses the stock bracket");

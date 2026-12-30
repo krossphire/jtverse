@@ -187,14 +187,17 @@ namespace omnijt
       {
         spacing = (mode == TxMode::FT4) ? 100.0 : 60.0;
       }
-    // G12: keep the upper edge of the cluster within a safe SSB passband ceiling
-    // (2750 Hz). With Fake It split, baseFreqHz is in [1500, 2000), so nothing shifts.
+    // G12: keep the cluster within a safe SSB passband [250, 2750 Hz] accounting
+    // for the full signal bandwidth (~50 Hz FT8, ~90 Hz FT4) of the top stream so
+    // the upper tones never roll off or cause passband-edge phase distortion.
+    constexpr double kClusterLowerFloorHz = 250.0;
     constexpr double kClusterUpperCeilingHz = 2750.0;
+    double const sigWidth = (mode == TxMode::FT4) ? 90.0 : 50.0;
     double const span = spacing * static_cast<double> (n - 1);
-    double effectiveBase = baseFreqHz;
-    if (effectiveBase + span > kClusterUpperCeilingHz)
+    double effectiveBase = std::max (kClusterLowerFloorHz, baseFreqHz);
+    if (effectiveBase + span + sigWidth > kClusterUpperCeilingHz)
       {
-        effectiveBase = std::max (200.0, kClusterUpperCeilingHz - span);
+        effectiveBase = std::max (kClusterLowerFloorHz, kClusterUpperCeilingHz - span - sigWidth);
       }
     std::vector<double> out;
     out.reserve (static_cast<std::size_t> (n));

@@ -59,11 +59,12 @@ inline double clearSpotScore (ClearSpotInput const& in, double f)
   double const margin = 25.0;
   double lo = f - margin;
   double hi = f + width + margin;
-  double const lowBound = in.fakeIt ? 1500.0 : 200.0;
-  double const highBound = in.fakeIt ? 2000.0 : 2800.0;
+  double const lowBound = in.fakeIt ? 1500.0 : 250.0;
+  double const highBound = in.fakeIt ? 2000.0 : 2750.0;
   if (f < lowBound || f + width > highBound) return 1e6;
-  // Avoid our own RX frequency.
-  if (in.rxHz + 50.0 > f - 10.0 && in.rxHz < f + width + 10.0) return 1e5;
+  // Avoid our own RX frequency (with 25 Hz guard on each side of RX passband).
+  double const sigW = clearSpotSignalWidth (in.spacingHz);
+  if (in.rxHz + sigW + margin > f && in.rxHz - margin < f + width) return 1e5;
 
   if (in.spectrumDb.empty ()) return 1e6;
   std::vector<float> sorted = in.spectrumDb;
@@ -78,7 +79,6 @@ inline double clearSpotScore (ClearSpotInput const& in, double f)
   double score = worst - floorDb;
 
   // Decodes: strong signals add occupancy across their own ~signal width.
-  double const sigW = clearSpotSignalWidth (in.spacingHz);
   for (auto const& d : in.decodes)
     {
       double const dLo = d.freqHz - 10.0;
@@ -117,12 +117,18 @@ inline double clearSpotEnergyDb (ClearSpotInput const& in, std::vector<float> co
 inline bool clearSpotDecodeOverlap (ClearSpotInput const& in, std::vector<SpotDecode> const& decodes, double fAudio)
 {
   int const n = std::max (1, std::min (3, in.streams));
+  double const sigW = clearSpotSignalWidth (in.spacingHz);
+  constexpr double kGuardHz = 25.0;
   for (int k = 0; k < n; ++k)
     {
-      double const stream = fAudio + k * in.spacingHz;
+      double const sLo = fAudio + k * in.spacingHz;
+      double const sHi = sLo + sigW;
       for (auto const& d : decodes)
-        // Decoded signal occupies about [freq, freq + 50]; 25 Hz margin on each side.
-        if (stream >= d.freqHz - 25.0 - 50.0 && stream <= d.freqHz + 50.0 + 25.0) return true;
+        {
+          double const dLo = d.freqHz;
+          double const dHi = d.freqHz + sigW;
+          if (sHi + kGuardHz >= dLo && sLo - kGuardHz <= dHi) return true;
+        }
     }
   return false;
 }
@@ -197,8 +203,8 @@ inline ClearSpotResult chooseClearSpot (ClearSpotInput const& in, std::vector<Sp
 
   double const step = 10.0;
   double const width = clearSpotClusterWidth (in.streams, in.spacingHz);
-  double const lowBound = in.fakeIt ? 1500.0 : 200.0;
-  double const highBound = in.fakeIt ? 2000.0 : 2800.0;
+  double const lowBound = in.fakeIt ? 1500.0 : 250.0;
+  double const highBound = in.fakeIt ? 2000.0 : 2750.0;
   double const logicalOffset = in.fakeIt ? in.currentHz - in.fakeItAudioHz : 0.0;
   double const currentAudio = audio;
   double const cur = clearSpotScore (in, currentAudio);
