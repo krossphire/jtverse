@@ -1352,12 +1352,20 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
-  // SteadySnr compares against the immediately preceding period only.
-  lastSnr_.clear ();
+  // SteadySnr compares against the immediately preceding period only; do not
+  // wipe the previous period's baseline during a late decode pass of the same period.
+  if (!lateDecode_)
+    {
+      lastSnr_.clear ();
+    }
   for (auto const& d : decodes)
     {
       std::string const from = stripBrackets (d.fromCall);
-      if (!from.empty ()) lastSnr_[from] = d.snr;
+      if (!from.empty ())
+        {
+          auto it = lastSnr_.find (from);
+          if (it == lastSnr_.end () || d.snr > it->second) lastSnr_[from] = d.snr;
+        }
     }
 
   result.qsoSlots = slots_;
