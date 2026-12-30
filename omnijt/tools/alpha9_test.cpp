@@ -208,9 +208,12 @@ int main ()
   }
   {
     Rig r (false, SequencerMode::Hunt);
+    auto cfg = PriorityConfig::defaults ();
+    cfg.prioritizeCallers = false;
+    r.s.setPriorityConfig (cfg);
     r.period ({mk ("K5PO W3CCC EM12", 3000)});
     r.period ({mk ("CQ W1AAA FN31")});
-    check (r.slot (0).call == "W1AAA" && r.slot (1).isEmpty (), "Auto Call does not answer unsolicited callers");
+    check (r.slot (0).call == "W1AAA" && r.slot (1).isEmpty (), "Auto Call does not answer unsolicited callers when prioritizeCallers is off");
   }
   {
     Rig r;
