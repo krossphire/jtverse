@@ -155,6 +155,7 @@ struct QsoSlot {
   double distanceKm = 0.0;
   int snr = -99;
   int freqHz = 1500;
+  int txFreqHz = 0;           // actual TX audio offset (nominal-dial relative) when transmitted
   int txParity = 0;           // 0 = even TX period, 1 = odd TX period
   std::string rptSent;
   std::string rptRcvd;
@@ -191,6 +192,7 @@ struct CompletedQso {
   std::string mode;
   double distanceKm = 0.0;
   int freqHz = 0;
+  int txFreqHz = 0;         // actual TX offset (nominal-dial relative) of this QSO stream
   int64_t timeOnUtcSec = 0;
   int64_t timeOffUtcSec = 0;
   // alpha4 Recent row badges
@@ -363,7 +365,7 @@ public:
   PeriodResult processLateDecode (std::vector<DecodedInput> const& decodes, int rxPeriodParity,
                                   int64_t nowUtcSec, std::string const& band, std::string const& mode);
   bool hasMultiQsoWork () const;
-  void noteMultiTransmission (std::string const& message);
+  void noteMultiTransmission (std::string const& message, int txFreqHz = 0);
   void markReleasedOrigin (std::string const& call, bool live, int64_t dialFreqHz);
   std::vector<CompletedQso> const& heldLoggedQsos () const { return heldLogged_; }
   std::vector<std::string> waitingCalls () const;

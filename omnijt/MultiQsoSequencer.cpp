@@ -1001,6 +1001,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               q.mode = mode;
               q.distanceKm = s.distanceKm;
               q.freqHz = s.freqHz;
+              q.txFreqHz = s.txFreqHz;
               q.timeOnUtcSec = s.timeOnUtcSec;
               q.timeOffUtcSec = nowUtcSec;
               q.newDxcc = s.neededDxcc;
@@ -1373,7 +1374,7 @@ PeriodResult MultiQsoSequencer::processLateDecode (std::vector<DecodedInput> con
   return r;
 }
 
-void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
+void MultiQsoSequencer::noteMultiTransmission (std::string const& message, int txFreqHz)
 {
   DecodedInput d;
   if (!parseFt8Message (message, d) || d.kind == MessageKind::CQ) return;
@@ -1384,6 +1385,7 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
         {
           s.transmitted = true;
           s.txPendingReply = true;
+          if (txFreqHz > 0) s.txFreqHz = txFreqHz;
           if (d.kind == MessageKind::Report || d.kind == MessageKind::RReport)
             {
               s.reportSent = true;
@@ -1424,6 +1426,7 @@ void MultiQsoSequencer::appendRr73SentCompletions (PeriodResult& result, int64_t
       q.mode = mode;
       q.distanceKm = s.distanceKm;
       q.freqHz = s.freqHz;
+      q.txFreqHz = s.txFreqHz;
       q.timeOnUtcSec = s.timeOnUtcSec;
       q.timeOffUtcSec = nowUtcSec;
       q.newDxcc = s.neededDxcc;

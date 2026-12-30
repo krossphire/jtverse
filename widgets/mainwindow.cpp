@@ -7309,7 +7309,7 @@ void MainWindow::guiUpdate()
               if (m_config.TX_messages ())
                 ui->decodedTextBrowser2->displayTransmittedText (text, m_mode, freq,
                       m_bFastMode, m_TRperiod, false);
-              if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message);
+              if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message, freq);
             }
           if (liveTx) jtverseFlushRr73SentLogs ();
           m_mqTx.echoDue = false;
@@ -7449,7 +7449,7 @@ void MainWindow::guiUpdate()
                 if (m_config.TX_messages ())
                   ui->decodedTextBrowser2->displayTransmittedText (text, m_mode, freq,
                         m_bFastMode, m_TRperiod, false);
-                if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message);
+                if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message, freq);
               }
             if (liveTx) jtverseFlushRr73SentLogs ();
             m_mqTx.initialEchoDone = true;

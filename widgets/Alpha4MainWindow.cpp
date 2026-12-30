@@ -786,13 +786,15 @@ void MainWindow::jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q)
   QDateTime const off = QDateTime::fromSecsSinceEpoch (
       q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec, Qt::UTC);
   qint64 const dial = q.dialFreqHz > 0 ? q.dialFreqHz : static_cast<qint64> (m_freqNominal);
+  qint64 const txOffset = q.txFreqHz > 0 ? static_cast<qint64> (q.txFreqHz)
+                                         : static_cast<qint64> (ui->TxFreqSpinBox->value ());
   QString received = QString::fromStdString (q.rptRcvd);
   if (received.startsWith ('R')) received.remove (0, 1);
 
   m_mqWritingLiveLog = true;
   m_logDlg->initLogQSO (QString::fromStdString (q.call), QString::fromStdString (q.grid),
                        QString::fromStdString (q.mode), QString::fromStdString (q.rptSent), received,
-                       on, off, dial + ui->TxFreqSpinBox->value (), false, QString {}, QString {}, true);
+                       on, off, dial + txOffset, false, QString {}, QString {}, true);
   m_mqWritingLiveLog = false;
 
   m_hisCall = his; m_hisGrid = hisGrid;

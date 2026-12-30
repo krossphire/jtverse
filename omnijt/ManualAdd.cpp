@@ -528,7 +528,7 @@ bool MultiQsoSequencer::noteExternalLog (std::string const& call, std::string co
       CompletedQso q;
       q.call = s.call; q.grid = s.grid; q.country = s.country;
       q.rptSent = s.rptSent; q.rptRcvd = s.rptRcvd;
-      q.band = band; q.mode = mode; q.distanceKm = s.distanceKm; q.freqHz = s.freqHz;
+      q.band = band; q.mode = mode; q.distanceKm = s.distanceKm; q.freqHz = s.freqHz; q.txFreqHz = s.txFreqHz;
       q.timeOnUtcSec = s.timeOnUtcSec; q.timeOffUtcSec = nowUtcSec;
       q.newDxcc = s.neededDxcc; q.newBand = s.neededDxccOnBand; q.newCall = s.newCall;
       heldLogged_.push_back (q);
@@ -580,6 +580,7 @@ bool MultiQsoSequencer::logAndMoveOn (int index, int64_t nowUtcSec,
   q.mode = mode;
   q.distanceKm = s.distanceKm;
   q.freqHz = s.freqHz;
+  q.txFreqHz = s.txFreqHz;
   q.timeOnUtcSec = s.timeOnUtcSec;
   q.timeOffUtcSec = nowUtcSec;
   q.newDxcc = s.neededDxcc;
