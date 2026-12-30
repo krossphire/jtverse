@@ -150,6 +150,70 @@ inline bool isValidQtSplitterState (unsigned char const * data, std::size_t len)
   return data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x00 && data[3] == 0xff;
 }
 
+
+// ---------------------------------------------------------------- dial move debounce
+// alpha14 item 1: warn once per settled >= 100 Hz dial move on the same band/mode
+// without clearing slots, stopping TX, or disarming Enable Tx.
+class DialMoveDebouncer
+{
+public:
+  explicit DialMoveDebouncer (int64_t thresholdHz = 100, int64_t settleMs = 800)
+    : thresholdHz_ (thresholdHz), settleMs_ (settleMs) {}
+
+  void reset (int64_t dialHz = 0)
+  {
+    settledDialHz_ = dialHz;
+    pendingDialHz_ = 0;
+    pendingSinceMs_ = 0;
+  }
+
+  // Returns the absolute settled delta in Hz once per settled move >= thresholdHz_,
+  // or 0 while still moving, below threshold, or jittering back within threshold.
+  int64_t update (int64_t dialHz, int64_t nowMs)
+  {
+    if (dialHz <= 0) return 0;
+    if (settledDialHz_ <= 0)
+      {
+        settledDialHz_ = dialHz;
+        pendingDialHz_ = 0;
+        pendingSinceMs_ = 0;
+        return 0;
+      }
+    int64_t const delta = dialHz >= settledDialHz_
+      ? (dialHz - settledDialHz_)
+      : (settledDialHz_ - dialHz);
+    if (delta < thresholdHz_)
+      {
+        pendingDialHz_ = 0;
+        pendingSinceMs_ = 0;
+        return 0;
+      }
+    if (dialHz != pendingDialHz_)
+      {
+        pendingDialHz_ = dialHz;
+        pendingSinceMs_ = nowMs;
+        return 0;
+      }
+    if (nowMs - pendingSinceMs_ >= settleMs_)
+      {
+        settledDialHz_ = dialHz;
+        pendingDialHz_ = 0;
+        pendingSinceMs_ = 0;
+        return delta;
+      }
+    return 0;
+  }
+
+  int64_t settledDialHz () const { return settledDialHz_; }
+
+private:
+  int64_t thresholdHz_ {100};
+  int64_t settleMs_ {800};
+  int64_t settledDialHz_ {0};
+  int64_t pendingDialHz_ {0};
+  int64_t pendingSinceMs_ {0};
+};
+
 } // namespace omnijt
 
 #endif

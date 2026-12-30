@@ -1311,6 +1311,7 @@ private:
   QString m_jtverseLastBand;
   QString m_jtverseLastMode;
   Frequency m_jtverseLastDialFreq {0};
+  omnijt::DialMoveDebouncer m_jtverseDialDebouncer;
 
   // alpha11 item 5: clear-spot TX placement.
   void jtverseNoteDecodeForClearSpot (DecodedText const& dt);

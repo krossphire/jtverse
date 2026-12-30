@@ -384,7 +384,8 @@ void MainWindow::jtverseUpdateCompactLayout ()
 }
 
 // ---------------------------------------------------------------------------
-// alpha12 item 3: clear slots immediately on band, mode, or dial-frequency change.
+// alpha12 item 3 / alpha14 item 1: clear slots immediately on band or mode change;
+// same-band/mode dial moves >= 100 Hz warn once after settling without clearing slots.
 
 void MainWindow::jtverseCheckContextChange ()
 {
@@ -397,6 +398,7 @@ void MainWindow::jtverseCheckContextChange ()
       m_jtverseLastBand = band;
       m_jtverseLastMode = mode;
       m_jtverseLastDialFreq = dial;
+      m_jtverseDialDebouncer.reset (static_cast<int64_t> (dial));
       return;
     }
 
@@ -405,9 +407,6 @@ void MainWindow::jtverseCheckContextChange ()
     reason = QStringLiteral ("mode %1").arg (mode);
   else if (!band.isEmpty () && !m_jtverseLastBand.isEmpty () && band != m_jtverseLastBand)
     reason = QStringLiteral ("band %1").arg (band);
-  else if (dial != 0 && m_jtverseLastDialFreq != 0
-           && std::llabs (static_cast<long long> (dial) - static_cast<long long> (m_jtverseLastDialFreq)) >= 100)
-    reason = QStringLiteral ("dial QSY");
 
   QString const prevBand = m_jtverseLastBand;
   QString const prevMode = m_jtverseLastMode;
@@ -419,7 +418,26 @@ void MainWindow::jtverseCheckContextChange ()
 
   if (!reason.isEmpty ())
     {
+      m_jtverseDialDebouncer.reset (static_cast<int64_t> (dial));
       jtverseClearSlotsOnContextChange (reason, prevBand, prevMode, prevDial);
+      return;
+    }
+
+  int64_t const movedHz = m_jtverseDialDebouncer.update (
+    static_cast<int64_t> (dial), QDateTime::currentMSecsSinceEpoch ());
+  if (movedHz >= 100)
+    {
+      bool const hadWork = m_multiQsoSequencer.hasMultiQsoWork ()
+        || m_multiQsoSequencer.hasActiveSlots ()
+        || !m_multiQsoSequencer.heldLoggedQsos ().empty ()
+        || m_multiQsoSequencer.hasNext ()
+        || !m_pendingMultiStreamTxMsgs.empty ()
+        || m_mqSession
+        || m_mqTx.active;
+      if (hadWork)
+        {
+          jtverseAlert (2, QStringLiteral ("Dial moved %1 Hz, slots kept.").arg (movedHz));
+        }
     }
 }
 
