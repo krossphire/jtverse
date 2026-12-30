@@ -420,7 +420,7 @@ void MultiQsoSlotStrip::refreshHeader ()
           wrapUpButton_->setStyleSheet (QStringLiteral (
             "#jtWrapUpButton { background-color: %1; color: %2; font-size: 9px; "
             "padding: 1px 6px; border: 1px solid %3; border-radius: 2px; }")
-            .arg (th.cardBg, th.text, th.border));
+            .arg (th.chip, th.text, th.border));
         }
     }
   QString st;
