@@ -268,10 +268,11 @@ namespace omnijt
             {
               phase_ = Wait;
               pos_ = 0;
-              std::lock_guard<std::mutex> l (h_.mu_);
-              if (h_.session_ == session_) h_.silent_ = true;
+              std::unique_lock<std::mutex> l (h_.mu_, std::try_to_lock);
+              if (l.owns_lock () && h_.session_ == session_) h_.silent_ = true;
+              return 0.0f;
             }
-          return static_cast<float> (v * (pos_ == 0 ? 0.0 : g));
+          return static_cast<float> (v * g);
         }
 
       if (phase_ == Wait)
@@ -284,6 +285,7 @@ namespace omnijt
                   // A new transmission is being prepared; this one is ending.
                   return 0.0f;
                 }
+              h_.silent_ = true;
               if (!h_.hold_)
                 {
                   if (h_.published_)
