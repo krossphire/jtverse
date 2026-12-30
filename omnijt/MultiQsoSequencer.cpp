@@ -1341,12 +1341,14 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 
   if (mode_ == SequencerMode::Run && !operatorManual_ && !myCall_.empty ())
     {
-      bool anyEmpty = false;
-      for (auto const& s : slots_)
+      int const locked = this->MultiQsoSequencer::lockedTxParity ();
+      bool const parityOk = (locked < 0 || locked == txParity);
+      int txReadyCount = 0;
+      for (int i = 0; i < std::min (maxQsos_, static_cast<int> (slots_.size ())); ++i)
         {
-          if (s.isEmpty ()) { anyEmpty = true; break; }
+          if (!slots_[static_cast<size_t> (i)].nextTxMessage.empty ()) ++txReadyCount;
         }
-      if (anyEmpty)
+      if (parityOk && txReadyCount < maxQsos_)
         {
           result.cqMessage = "CQ " + myCall_ + (myGrid_.empty () ? "" : (" " + myGrid_));
         }
