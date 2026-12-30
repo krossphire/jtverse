@@ -2215,7 +2215,7 @@ void MainWindow::readSettings()
   ui->actionEnable_AP_JT65->setChecked (m_settings->value ("JT65AP", false).toBool());
   ui->actionAuto_Clear_Avg->setChecked (m_settings->value ("AutoClearAvg", false).toBool());
   auto const splitter_state = m_settings->value("SplitterState").toByteArray();
-  if (splitter_state.isEmpty() || !ui->decodes_splitter->restoreState(splitter_state)) {
+  if (splitter_state.isEmpty() || !omnijt::isValidQtSplitterState (reinterpret_cast<unsigned char const *> (splitter_state.constData ()), static_cast<std::size_t> (splitter_state.size ())) || !ui->decodes_splitter->restoreState(splitter_state)) {
     // Note: width() may not reflect final layout if called during initialization,
     // but setChildrenCollapsible(false) mitigates the worst case.
     auto const half_width = qMax(1, ui->decodes_splitter->width() / 2);
