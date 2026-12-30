@@ -426,19 +426,40 @@ void MainWindow::jtverseCheckContextChange ()
 void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason, QString const& prevBand,
                                                    QString const& prevMode, Frequency prevDial)
 {
+  // Always drop stale band/frequency clear-spot history and pending dupe arm on QSY.
+  m_dupeArm.reset ();
+  m_clearSpotHistory.clear ();
+  m_clearSpotHistoryPeriod.clear ();
+  m_clearSpotSpectrumPrev.clear ();
+  m_clearSpotDecodesCur.clear ();
+  m_clearSpotDecodesPrev.clear ();
+  m_clearSpotPeriod.clear ();
+  m_clearSpotManualOverride = false;
+  m_clearSpotState = omnijt::ClearSpotState {};
+
   bool const hadWork = m_multiQsoSequencer.hasMultiQsoWork ()
     || m_multiQsoSequencer.hasActiveSlots ()
+    || !m_multiQsoSequencer.heldLoggedQsos ().empty ()
+    || m_multiQsoSequencer.hasNext ()
     || !m_pendingMultiStreamTxMsgs.empty ()
     || m_mqSession
     || m_mqTx.active;
   if (!hadWork) return;
 
+  bool const manualMulti = !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ();
   if (m_transmitting || m_tx_when_ready) stopTx2 ();
   else jtverseEndMultiTx ();
+  if (manualMulti && m_auto) auto_tx_mode (false);
   m_useMultiStreamSentinelThisPeriod = false;
   m_pendingMultiStreamTxMsgs.clear ();
   m_mqPendingSlots.clear ();
   m_pendingMultiQsoDecodes.clear ();
+
+  omnijt::PeriodResult releasedOnQsy;
+  for (auto const& h : m_multiQsoSequencer.heldLoggedQsos ())
+    {
+      if (h.live) releasedOnQsy.released.push_back (h);
+    }
   auto completedOnQsy = m_multiQsoSequencer.clearActiveForQsy (
     QDateTime::currentSecsSinceEpoch (),
     prevBand.toStdString (),
@@ -448,6 +469,22 @@ void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason, QStrin
       if (prevDial > 0) q.dialFreqHz = static_cast<int64_t> (prevDial);
     }
   jtverseEnqueueCompleted (completedOnQsy);
+  for (auto const& q : completedOnQsy)
+    {
+#if !OMNIJT_RX_ONLY
+      bool const live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
+#else
+      bool const live = false;
+#endif
+      if (live)
+        {
+          auto copy = q;
+          copy.live = true;
+          releasedOnQsy.released.push_back (copy);
+        }
+    }
+  jtverseAddReleased (releasedOnQsy);
+
   m_mqSession = false;
   m_mqFirstPassMs = 0;
   m_jtverseDecodeDeduper.reset ();
