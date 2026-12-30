@@ -189,8 +189,9 @@ int main ()
       makeDecode ("K5PO 3Y0X JD15", -16, 1800, "Bouvet Island", "AF", 13500.0, /*neededDxcc=*/true, true, true),
     }, 0, 1735490230, "20m", "FT8");
     check (r2.qsoSlots[0].call == "K1AAA" && r2.qsoSlots[0].step == QsoStep::RR73, "Slot 0 (K1AAA at RR73) NOT bumped");
-    check (r2.bumpedCalls.size () == 1 && r2.bumpedCalls[0] == "K2BBB", "Slot 1 (K2BBB at Report) bumped");
-    check (r2.qsoSlots[1].call == "3Y0X" && r2.qsoSlots[1].neededDxcc, "3Y0X took bumped slot 1");
+    // alpha11: K2BBB called us and got a report, so a needed DXCC no longer bumps it.
+    check (r2.bumpedCalls.empty (), "Slot 1 (K2BBB at Report, answered with a report) not bumped");
+    check (r2.qsoSlots[1].call == "K2BBB", "K2BBB kept in slot 1");
 
     // Now advance 3Y0X to RR73 too; another needed DXCC arrives -> must NOT bump either RR73 slot!
     auto r3 = seq.processPeriod ({
@@ -198,7 +199,7 @@ int main ()
       makeDecode ("K5PO FT5W ME53", -17, 2000, "Crozet Island", "AF", 16200.0, true, true, true),
     }, 0, 1735490260, "20m", "FT8");
     check (r3.bumpedCalls.empty (), "No RR73 slot bumped when all slots are at RR73");
-    check (r3.qsoSlots[0].call == "K1AAA" && r3.qsoSlots[1].call == "3Y0X", "Both RR73 slots preserved");
+    check (r3.qsoSlots[0].call == "K1AAA" && r3.qsoSlots[1].call == "K2BBB", "Slots preserved (K1AAA RR73, K2BBB Report)");
   }
 
   // (e) Directed "CQ EU" is not answered from NA in Hunt mode

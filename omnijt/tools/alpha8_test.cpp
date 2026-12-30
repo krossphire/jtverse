@@ -126,8 +126,8 @@ int main ()
       d = s.processSingle ({dx}, active ("W3ABC", step, manual), 0, now + 30, "20m", "FT8");
       if (step == QsoStep::Report)
         {
-          // Existing Multi-QSO rule: an initial report that has not been answered is still pre-report.
-          check (d.action == SingleAction::Bump && d.call == "JA1ABC", "unanswered initial report can be bumped, as in Multi-QSO");
+          // alpha11: a caller we answered with a report is kept through its tries.
+          check (d.action != SingleAction::Bump && s.qsoSlots ()[0].call == "W3ABC", "caller answered with a report is not bumped, as in Multi-QSO");
         }
       else if (manual)
         {

@@ -819,7 +819,9 @@ int MultiQsoSequencer::findBumpableSlot () const
       if (s.isEmpty ()) continue;
       if (s.neededDxcc) continue;
       if (s.pinned || s.paused) continue;   // alpha4: operator picks are never auto-bumped
-      if (s.step != QsoStep::Grid && s.step != QsoStep::Report) continue;
+      // alpha11: Report means we answered a station that called us with a signal
+      // report. That QSO has started and is kept through its tries.
+      if (s.step != QsoStep::Grid) continue;
       int st = static_cast<int> (s.step);
       if (bestIdx < 0 || st < bestStep || (st == bestStep && s.tries > mostTries))
         {

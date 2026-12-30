@@ -40,6 +40,8 @@ namespace omnijt
     bool clipFallbackActive {false};
     // alpha7: NOT persisted; bench stream-count selector 1..3
     int benchStreamSelector {1};
+    // alpha11: auto-place TX in the clearest spot
+    bool clearSpot {true};
   };
 
   class JtverseSettingsTab final
@@ -81,6 +83,7 @@ namespace omnijt
     QListWidget * m_dupeSkip {nullptr};
     QComboBox * m_dupeWindow {nullptr};
     QCheckBox * m_showRecent {nullptr};
+    QCheckBox * m_clearSpot {nullptr};
     QSpinBox * m_recentCount {nullptr};
     QCheckBox * m_alwaysDxcc {nullptr};
     QListWidget * m_rules {nullptr};

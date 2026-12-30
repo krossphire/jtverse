@@ -263,3 +263,249 @@ void MainWindow::jtverseEndMultiTx ()
   m_mqTxTimer.stop ();
   omnijt::multiTxHandoff ().endPeriod ();
 }
+
+// ---------------------------------------------------------------------------
+// alpha11: hide the stock Tx1-Tx6 block and the Call/Grid row at Max QSOs 2-3,
+// show the finishing note, and collapse repeated decode-pass lines.
+
+#include "widgets/displaytext.h"
+#include "Decoder/decodedtext.h"
+#include "omnijt/Alpha11Ui.hpp"
+#include <QLayout>
+#include <QTextBlock>
+#include <QTextCursor>
+
+bool MainWindow::jtverseCompactLayoutWanted () const
+{
+  return m_multiQsoSequencer.effectiveMaxQsos () > 1
+    && (m_mode == "FT8" || m_mode == "FT4")
+    && m_specOp == SpecOp::NONE;
+}
+
+void MainWindow::jtverseUpdateCompactLayout ()
+{
+  if (!ui || !ui->tab) return;
+  bool const want = jtverseCompactLayoutWanted ();
+  if (want == m_jtverseCompactLayout)
+    {
+      jtverseUpdateFinishingNote ();
+      return;
+    }
+
+  if (want)
+    {
+      m_jtverseStockSplitter = ui->decodes_splitter->saveState ();
+      m_jtverseHiddenWidgets.clear ();
+      QList<QWidget *> targets;
+      // Stock Tx1-Tx6 message block: every child of the first tab page.
+      for (auto * w : ui->tab->findChildren<QWidget *> (QString {}, Qt::FindDirectChildrenOnly))
+        targets << w;
+      // Call/Grid row.
+      targets << ui->label << ui->dxCallEntry << ui->label_18 << ui->dxGridEntry << ui->cb_specialMode;
+      for (auto * w : targets)
+        {
+          if (!w) continue;
+          m_jtverseHiddenWidgets.append (qMakePair (w, w->isHidden ()));
+          w->hide ();
+        }
+      m_jtverseCompactLayout = true;
+    }
+  else
+    {
+      for (auto const& p : m_jtverseHiddenWidgets)
+        {
+          if (p.first && !p.second) p.first->show ();
+        }
+      m_jtverseHiddenWidgets.clear ();
+      m_jtverseCompactLayout = false;
+      if (!m_jtverseStockSplitter.isEmpty ()) ui->decodes_splitter->restoreState (m_jtverseStockSplitter);
+    }
+  if (ui->centralWidget && ui->centralWidget->layout ()) ui->centralWidget->layout ()->activate ();
+  jtverseUpdateFinishingNote ();
+}
+
+void MainWindow::jtverseUpdateFinishingNote ()
+{
+  if (!m_multiQsoStrip) return;
+  std::string const note = omnijt::finishingNote (m_multiQsoSequencer.maxQsos (),
+                                                  m_multiQsoSequencer.effectiveMaxQsos (),
+                                                  m_multiQsoSequencer.qsoSlots ());
+  m_multiQsoStrip->setFinishingNote (QString::fromUtf8 (note.c_str ()));
+}
+
+omnijt::DecodeDedupeDecision MainWindow::jtverseDedupeDecode (int window, DecodedText const& dt)
+{
+  omnijt::DecodeDedupeDecision d;
+  if (m_mode != "FT8" && m_mode != "FT4") return d;
+  QString const line = dt.string ();
+  QString const period = line.left (line.indexOf (' ') > 0 ? line.indexOf (' ') : 6).trimmed ();
+  QString const msg = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
+  if (msg.isEmpty ()) return d;
+  return m_jtverseDecodeDeduper.decide (window, period.toStdString (), msg.toStdString (),
+                                        dt.frequencyOffset (), dt.snr ());
+}
+
+bool MainWindow::jtverseUpdateDisplayedSnr (QTextEdit * edit, DecodedText const& dt, int oldSnr, int newSnr)
+{
+  if (!edit) return false;
+  QString const line = dt.string ();
+  QString const period = line.left (line.indexOf (' ') > 0 ? line.indexOf (' ') : 6).trimmed ();
+  QString const msg = dt.messageWords ().join (QLatin1Char (' ')).simplified ();
+  QString const freq = QString::number (dt.frequencyOffset ());
+  QTextDocument * doc = edit->document ();
+  for (QTextBlock b = doc->lastBlock (); b.isValid (); b = b.previous ())
+    {
+      QString const t = b.text ();
+      if (!t.startsWith (period)) continue;
+      QString const flat = QString (t).simplified ();
+      if (!flat.contains (msg, Qt::CaseInsensitive)) continue;
+      // SNR field: three columns right after the time.
+      int const sp = t.indexOf (' ');
+      if (sp < 0) continue;
+      int start = sp;
+      while (start < t.size () && t[start] == ' ') ++start;
+      int end = start;
+      while (end < t.size () && t[end] != ' ') ++end;
+      if (end <= start || end - start > 3) continue;
+      bool ok = false;
+      int const shown = t.mid (start, end - start).toInt (&ok);
+      if (!ok || shown != oldSnr) continue;
+      QString repl = QString::number (newSnr);
+      while (repl.size () < end - start) repl.prepend (' ');
+      if (repl.size () > end - start) continue;
+      QTextCursor c (b);
+      c.setPosition (b.position () + start);
+      c.setPosition (b.position () + end, QTextCursor::KeepAnchor);
+      QTextCharFormat const fmt = c.charFormat ();
+      c.insertText (repl, fmt);
+      return true;
+    }
+  return false;
+}
+
+
+// ---------------------------------------------------------------------------
+// alpha11 item 5: clear-spot TX placement.
+
+#include "omnijt/ClearSpot.hpp"
+#include "omnijt/Diag.hpp"
+#include <QRandomGenerator>
+#include <QDateTime>
+extern dec_data_t dec_data;
+
+void MainWindow::jtverseNoteDecodeForClearSpot (DecodedText const& dt)
+{
+  if (m_mode != "FT8" && m_mode != "FT4") return;
+  QString const line = dt.string ();
+  QString const period = line.section (' ', 0, 0).trimmed ();
+  if (!period.isEmpty () && period != m_clearSpotPeriod)
+    {
+      m_clearSpotDecodesPrev = m_clearSpotDecodesCur;
+      m_clearSpotDecodesCur.clear ();
+      m_clearSpotPeriod = period;
+    }
+  omnijt::SpotDecode d;
+  d.freqHz = dt.frequencyOffset ();
+  d.snr = dt.snr ();
+  m_clearSpotDecodesCur.push_back (d);
+}
+
+void MainWindow::jtverseMaybePlaceTx ()
+{
+  if (m_mode != "FT8" && m_mode != "FT4") return;
+
+  bool busy = false;
+  if (m_multiQsoSequencer.multiQsoPathActive ())
+    busy = m_multiQsoSequencer.hasActiveSlots ();
+  else
+    busy = m_QSOProgress != CALLING;
+  // A QSO just ended: the user's manual Tx Freq choice applied to that QSO only.
+  if (m_clearSpotWasBusy && !busy) { m_clearSpotManualOverride = false; m_clearSpotQsoEnded = true; }
+  m_clearSpotWasBusy = busy;
+
+  omnijt::ClearSpotGuard g;
+  g.enabled = m_clearSpotEnabled;
+  g.holdTxFreq = ui->cbHoldTxFreq->isChecked ();
+  g.manualOverride = m_clearSpotManualOverride;
+  g.qsoInProgress = busy;
+  g.transmitting = m_transmitting || m_tune || m_twoToneActive;
+  g.ft8orFt4 = true;
+  if (m_specOp != SpecOp::NONE) return;
+  if (!omnijt::clearSpotAllowed (g)) return;
+
+  // Spectrum: average of this period and the previous one.
+  constexpr int kBins = 6827;
+  std::vector<float> spectrumNow (dec_data.savg, dec_data.savg + kBins);
+  omnijt::ClearSpotInput in;
+  in.binHz = 1500.0 / 2048.0;
+  if (m_clearSpotSpectrumPrev.size () == spectrumNow.size ())
+    {
+      in.spectrumDb.resize (spectrumNow.size ());
+      for (size_t i = 0; i < spectrumNow.size (); ++i)
+        in.spectrumDb[i] = 0.5f * (spectrumNow[i] + m_clearSpotSpectrumPrev[i]);
+    }
+  else
+    in.spectrumDb = spectrumNow;
+  m_clearSpotSpectrumPrev = spectrumNow;
+
+  in.decodes = m_clearSpotDecodesPrev;
+  in.decodes.insert (in.decodes.end (), m_clearSpotDecodesCur.begin (), m_clearSpotDecodesCur.end ());
+
+  int streams = 1;
+  if (m_multiQsoSequencer.multiQsoPathActive ())
+    streams = std::min (3, std::max (1, m_multiQsoSequencer.effectiveMaxQsos ()));
+  in.streams = streams;
+  in.spacingHz = (m_mode == "FT4") ? 100.0 : 60.0;
+  in.rxHz = ui->RxFreqSpinBox->value ();
+  int const txFreq = ui->TxFreqSpinBox->value ();
+  int const xit = pendingXIT (txFreq);
+  in.fakeIt = xit != 0 || (pendingXIT (1600) != 0);
+  in.currentHz = txFreq;
+  in.fakeItAudioHz = txFreq - xit;
+  if (in.fakeIt && xit == 0)
+    {
+      // Split active but this TX freq happens to give XIT 0: audio = tx - ((tx/500)*500 - 1500).
+      int const x = (txFreq / 500) * 500 - 1500;
+      in.fakeItAudioHz = txFreq - x;
+    }
+
+  // Period history (latest last, up to 3). decodeDone can run twice per period
+  // (early and final pass): replace the entry for the same period.
+  omnijt::SpotPeriod per;
+  per.spectrumDb = spectrumNow;
+  per.decodes = m_clearSpotDecodesCur;
+  if (!m_clearSpotHistoryPeriod.isEmpty () && m_clearSpotHistoryPeriod == m_clearSpotPeriod && !m_clearSpotHistory.empty ())
+    m_clearSpotHistory.back () = per;
+  else
+    {
+      m_clearSpotHistory.push_back (per);
+      m_clearSpotHistoryPeriod = m_clearSpotPeriod;
+    }
+  while (m_clearSpotHistory.size () > 4) m_clearSpotHistory.erase (m_clearSpotHistory.begin ());
+  bool const qsoEnded = m_clearSpotQsoEnded;
+  m_clearSpotQsoEnded = false;
+  auto const res = omnijt::chooseClearSpot (in, m_clearSpotHistory, m_clearSpotState,
+      QDateTime::currentSecsSinceEpoch (), qsoEnded, [] () {
+        return QRandomGenerator::global ()->generateDouble ();
+      });
+  if (!res.valid || !res.moved) return;
+  int const target = static_cast<int> (std::lround (res.chosenHz));
+  if (target == txFreq) return;
+  m_clearSpotApplying = true;
+  ui->TxFreqSpinBox->setValue (target);
+  m_clearSpotApplying = false;
+  jtverseUpdateTxMarkers ();
+  jtverseAlert (0, QStringLiteral ("TX moved to %1 Hz (clear)").arg (target));
+  {
+    omnijt::SequencerEvent e;
+    e.type = "tx_move";
+    e.maxQsos = m_multiQsoSequencer.maxQsos ();
+    e.mode = m_mode.toStdString ();
+    e.band = m_currentBand.toStdString ();
+    e.score = res.candidates;
+    e.reason = res.reason;
+    e.message = "TX " + std::to_string (txFreq) + " -> " + std::to_string (target) + " Hz";
+    omnijt::Diag::event (e);
+  }
+}
+

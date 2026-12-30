@@ -62,6 +62,9 @@ public:
   // alpha7: bench readout (selector, effective streams, bench attenuation).
   void setBenchReadout (int selector, double benchAttenDb);
   void setTwoToneActive (bool on);
+  // alpha11: "Finishing N QSO(s)..." while extra slots drain after Max QSOs is lowered.
+  void setFinishingNote (QString const& note);
+  QString finishingNote () const;
   QPushButton * twoToneButton () const { return twoToneButton_; }
 
   // Test/screenshot helper: stop timers so a flash stays visible.
@@ -88,6 +91,7 @@ private:
     QLabel * metaLabel = nullptr;
     QLabel * stepLabels[5] = {};
     QLabel * txLabel = nullptr;
+    QLabel * infoLabel = nullptr;   // alpha11: grid, reports, next message
   };
 
   void buildCard (int index);
@@ -111,6 +115,8 @@ private:
   QLabel * headerLabel_ = nullptr;
   QLabel * multiTxLabel_ = nullptr;
   QLabel * statusLabel_ = nullptr;
+  QLabel * finishingLabel_ = nullptr;
+  QString finishingNote_;
   QLabel * txReadoutLabel_ = nullptr;
   QVector<QLabel *> alertLabels_;
   QWidget * topRow_ = nullptr;

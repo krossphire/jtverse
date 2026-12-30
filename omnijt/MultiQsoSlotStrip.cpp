@@ -2,6 +2,7 @@
 
 #include "MultiQsoSlotStrip.hpp"
 #include "Theme.hpp"
+#include "Alpha11Ui.hpp"
 
 #include <QDateTime>
 #include <QEvent>
@@ -86,6 +87,11 @@ MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   hb->addLayout (titleRow);
   statusLabel_ = new QLabel (headerBox_);
   hb->addWidget (statusLabel_);
+  finishingLabel_ = new QLabel (headerBox_);
+  finishingLabel_->setObjectName (QStringLiteral ("jtFinishingNote"));
+  finishingLabel_->setTextFormat (Qt::PlainText);
+  finishingLabel_->setVisible (false);
+  hb->addWidget (finishingLabel_);
 
   txReadoutLabel_ = new QLabel (headerBox_);
   txReadoutLabel_->setTextFormat (Qt::PlainText);
@@ -265,6 +271,13 @@ void MultiQsoSlotStrip::buildCard (int index)
     "QLabel { font-family: monospace; font-size: 10px; color: #666666; }"));
   vbox->addWidget (c.txLabel);
 
+  // alpha11: partner grid, reports sent/received, and the message after this one.
+  c.infoLabel = new QLabel (QString {}, c.frame);
+  c.infoLabel->setStyleSheet (QStringLiteral (
+    "QLabel { font-family: monospace; font-size: 9px; color: #555555; }"));
+  c.infoLabel->setVisible (false);
+  vbox->addWidget (c.infoLabel);
+
   for (auto * child : c.frame->findChildren<QLabel *> ())
     {
       child->setAcceptDrops (false);
@@ -308,6 +321,18 @@ void MultiQsoSlotStrip::setBenchReadout (int selector, double benchAttenDb)
   benchSelector_ = selector;
   benchAttenDb_ = benchAttenDb;
   refreshHeader ();
+}
+
+void MultiQsoSlotStrip::setFinishingNote (QString const& note)
+{
+  if (note == finishingNote_) return;
+  finishingNote_ = note;
+  refreshHeader ();
+}
+
+QString MultiQsoSlotStrip::finishingNote () const
+{
+  return finishingNote_;
 }
 
 void MultiQsoSlotStrip::setTwoToneActive (bool on)
@@ -432,6 +457,15 @@ void MultiQsoSlotStrip::refreshAlerts ()
     ? QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: #ffffff; background: transparent; }")
     : QStringLiteral ("QLabel { font-size: 10px; font-weight: bold; color: %1; background: transparent; }").arg (th.text);
   headerLabel_->setStyleSheet (titleStyle);
+  if (finishingLabel_)
+    {
+      finishingLabel_->setText (finishingNote_);
+      finishingLabel_->setVisible (!finishingNote_.isEmpty ());
+      finishingLabel_->setStyleSheet (flashing_
+        ? QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; color: #ffffff; background: transparent; }")
+        : QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; color: %1; background: transparent; }")
+            .arg (th.dark ? QStringLiteral ("#ffcc80") : QStringLiteral ("#8a4f00")));
+    }
   statusLabel_->setStyleSheet (flashing_
     ? QStringLiteral ("QLabel { font-size: 9px; color: #ffffff; background: transparent; }")
     : QStringLiteral ("QLabel { font-size: 9px; color: %1; background: transparent; }").arg (th.secondary));
@@ -809,6 +843,7 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
       c.txLabel->setStyleSheet (QStringLiteral (
         "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
         .arg (th.secondary));
+      if (c.infoLabel) { c.infoLabel->clear (); c.infoLabel->setVisible (false); }
       return;
     }
 
@@ -917,6 +952,26 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
   c.txLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
     .arg (th.text));
+
+  if (c.infoLabel)
+    {
+      QStringList bits;
+      bits << (slot.grid.empty () ? QStringLiteral ("Grid --")
+                                  : QStringLiteral ("Grid %1").arg (esc (QString::fromStdString (slot.grid))));
+      bits << QStringLiteral ("S %1 / R %2")
+                .arg (slot.rptSent.empty () ? QStringLiteral ("--") : esc (QString::fromStdString (slot.rptSent)),
+                      slot.rptRcvd.empty () ? QStringLiteral ("--") : esc (QString::fromStdString (slot.rptRcvd)));
+      QString const myCall = QString::fromStdString (slot.nextTxMessage).simplified ().section (' ', 1, 1);
+      std::string const following = myCall.isEmpty () ? std::string {}
+                                                     : followingTxMessage (slot, myCall.toStdString ());
+      if (!following.empty () && !slot.paused)
+        bits << QStringLiteral ("Next: %1").arg (esc (QString::fromStdString (following)));
+      c.infoLabel->setText (bits.join (QStringLiteral ("  ·  ")));
+      c.infoLabel->setStyleSheet (QStringLiteral (
+        "QLabel { font-family: monospace; font-size: 9px; color: %1; border: none; background: transparent; }")
+        .arg (th.detail));
+      c.infoLabel->setVisible (true);
+    }
 }
 
 } // namespace omnijt

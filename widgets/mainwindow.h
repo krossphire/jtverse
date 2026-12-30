@@ -51,6 +51,10 @@
 #include "omnijt/Diag.hpp"
 #include <QElapsedTimer>
 #include "omnijt/MultiQsoSlotStrip.hpp"
+#include "omnijt/Alpha11Ui.hpp"
+#include "omnijt/ClearSpot.hpp"
+#include "widgets/displaytext.h"
+#include <QPair>
 #include "omnijt/JtverseSettingsTab.hpp"
 
 class QComboBox;
@@ -1273,6 +1277,37 @@ private:
   void jtverseFlushMultiTxEcho ();
   void jtverseEndMultiTx ();
   std::vector<int> m_mqPendingSlots;
+
+  // alpha11: compact multi-QSO layout, finishing note, decode-pass dedupe.
+  void jtverseUpdateCompactLayout ();
+  void jtverseUpdateFinishingNote ();
+  bool jtverseCompactLayoutWanted () const;
+  omnijt::DecodeDedupeDecision jtverseDedupeDecode (int window, DecodedText const& dt);
+  bool jtverseUpdateDisplayedSnr (QTextEdit * edit, DecodedText const& dt, int oldSnr, int newSnr);
+  bool m_jtverseCompactLayout {false};
+  QList<QPair<QWidget *, bool>> m_jtverseHiddenWidgets;
+  QByteArray m_jtverseStockSplitter;
+  omnijt::DecodePassDeduper m_jtverseDecodeDeduper;
+  bool m_jtverseSkipLeftDisplay {false};
+  bool m_jtverseSkipRightDisplay {false};
+  QTimer m_jtverseLayoutTimer;
+
+  // alpha11 item 5: clear-spot TX placement.
+  void jtverseNoteDecodeForClearSpot (DecodedText const& dt);
+  void jtverseMaybePlaceTx ();
+  bool m_clearSpotEnabled {true};
+  bool m_clearSpotManualOverride {false};
+  bool m_clearSpotApplying {false};
+  bool m_clearSpotWatchUser {false};
+  bool m_clearSpotWasBusy {false};
+  std::vector<float> m_clearSpotSpectrumPrev;
+  std::vector<omnijt::SpotDecode> m_clearSpotDecodesCur;
+  std::vector<omnijt::SpotDecode> m_clearSpotDecodesPrev;
+  QString m_clearSpotPeriod;
+  std::vector<omnijt::SpotPeriod> m_clearSpotHistory;
+  QString m_clearSpotHistoryPeriod;
+  omnijt::ClearSpotState m_clearSpotState;
+  bool m_clearSpotQsoEnded {false};
   QTimer m_mqTxTimer;
   struct JtverseTxState
   {

@@ -1812,6 +1812,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
   m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
   m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
+  m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
   m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
@@ -2075,6 +2076,7 @@ void MainWindow::readSettings()
     int maxQ = qBound (1, m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
     m_multiQsoSequencer.setDupeWindowDays (m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
     m_showRecent = m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
+    m_clearSpotEnabled = m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
     m_recentCount = qBound (3, m_settings->value ("MultiQSO/RecentCount", 6).toInt (), 6);
     applyAlpha4DisplaySettings ();
     {
@@ -5147,6 +5149,7 @@ void MainWindow::to_jt9(qint32 n, qint32 istart, qint32 idone)
 void MainWindow::decodeDone ()
 {
   runMultiQsoPeriod ();
+  jtverseMaybePlaceTx ();
   if(m_mode=="Q65") m_wideGraph->drawRed(0,0);
   if ("FST4W" == m_mode)
     {
@@ -5842,7 +5845,22 @@ void MainWindow::readFromStdout()                             //readFromStdout
       }
       // Z
       auto isFiltered = callsignFiltered(decodedtext0);
+      jtverseNoteDecodeForClearSpot (decodedtext0);
       addSlot(decodedtext.frequencyOffset());
+      // alpha11: a repeat of the same message from the same station in the same
+      // period (early and final decode passes) is shown once per window.
+      m_jtverseSkipLeftDisplay = false;
+      m_jtverseSkipRightDisplay = false;
+      {
+        auto const dl = jtverseDedupeDecode (0, decodedtext0);
+        if (dl.action != omnijt::DecodeShow::Show) m_jtverseSkipLeftDisplay = true;
+        if (dl.action == omnijt::DecodeShow::UpdateSnr)
+          jtverseUpdateDisplayedSnr (ui->decodedTextBrowser, decodedtext0, dl.previousSnr, dl.bestSnr);
+        auto const dr = jtverseDedupeDecode (1, decodedtext0);
+        if (dr.action != omnijt::DecodeShow::Show) m_jtverseSkipRightDisplay = true;
+        if (dr.action == omnijt::DecodeShow::UpdateSnr)
+          jtverseUpdateDisplayedSnr (ui->decodedTextBrowser2, decodedtext0, dr.previousSnr, dr.bestSnr);
+      }
 
       auto for_us  = decodedtext.string().contains(" " + my_call + " ") or
               decodedtext.string().contains(" "+m_baseCall) or
@@ -5905,7 +5923,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         }
 
         if (m_bandActivityRawView) {
-      ui->decodedTextBrowser->insertText(rawViewLine);
+      if (!m_jtverseSkipLeftDisplay) ui->decodedTextBrowser->insertText(rawViewLine);
         }
 
 
@@ -6013,7 +6031,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                   QString stripped = line_read;
                   stripped.replace(kReAP, "");
                   DecodedText decodedtextNoAP {stripped};
-                  ui->decodedTextBrowser->displayDecodedText(decodedtextNoAP,m_baseCall,m_mode,dxcc,
+                  if (!m_jtverseSkipLeftDisplay) ui->decodedTextBrowser->displayDecodedText(decodedtextNoAP,m_baseCall,m_mode,dxcc,
                                                              m_logBook,m_currentBand,m_config.ppfx(),
                                                              ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
                                                              haveFSpread, fSpread, bDisplayPoints, m_points, ui->cbCQonlyIncl73->isChecked(), m_config.colourAll(), distance, state, isFiltered);
@@ -6021,7 +6039,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                       ui->decodedTextBrowser->highlight_callsign_line(decodedtextNoAP.transmittingCall(), QColor{}, QColor{}, false, true);
                   }
               } else {
-                  ui->decodedTextBrowser->displayDecodedText(decodedtext1,m_baseCall,m_mode,dxcc,
+                  if (!m_jtverseSkipLeftDisplay) ui->decodedTextBrowser->displayDecodedText(decodedtext1,m_baseCall,m_mode,dxcc,
                                                              m_logBook,m_currentBand,m_config.ppfx(),
                                                              ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
                                                              haveFSpread, fSpread, bDisplayPoints, m_points, ui->cbCQonlyIncl73->isChecked(), m_config.colourAll(), distance, state, isFiltered);
@@ -6203,7 +6221,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         // This msg is within 10 hertz of our tuned frequency, or a JT4 or JT65 avg,
         // or contains MyCall
         if(!m_bBestSPArmed or (m_mode!="FT4" and m_mode!="FT2")) {
-          ui->decodedTextBrowser2->displayDecodedText (decodedtext0, my_call, m_mode, dxcc,
+          if (!m_jtverseSkipRightDisplay) ui->decodedTextBrowser2->displayDecodedText (decodedtext0, my_call, m_mode, dxcc,
                 m_logBook, m_currentBand, m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, false, false, "", "", isFiltered);
           
           // Plot on DXStationMap if calling ME
@@ -10835,6 +10853,13 @@ void MainWindow::fast_config(bool b)
 
 void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
 {
+  // alpha11: a Tx Freq change not made by clear-spot placement is the user's choice.
+  if (!m_clearSpotApplying && m_clearSpotWatchUser)
+    {
+      m_clearSpotManualOverride = true;
+      m_clearSpotState.placedUtc = QDateTime::currentSecsSinceEpoch ();
+      m_clearSpotState.placedByUs = true;
+    }
   m_config.transceiver_tune (false);  // reset rig tuning
   m_wideGraph->setTxFreq(n);
 //  if (ui->cbHoldTxFreq->isChecked ()) ui->RxFreqSpinBox->setValue(n);
@@ -16843,6 +16868,13 @@ void MainWindow::setupMultiQsoUi ()
   m_multiQsoLogTimer.start ();
   setupAlpha4 ();
   replayPendingLiveLogFile ();
+  // alpha11: keep the compact layout, finishing note and drain state in sync.
+  m_jtverseLayoutTimer.setInterval (400);
+  connect (&m_jtverseLayoutTimer, &QTimer::timeout, this, [this] () { jtverseUpdateCompactLayout (); });
+  m_jtverseLayoutTimer.start ();
+  jtverseUpdateCompactLayout ();
+  // Startup restores Tx Freq; only later changes count as the user's choice.
+  QTimer::singleShot (3000, this, [this] () { m_clearSpotWatchUser = true; m_clearSpotManualOverride = false; });
 }
 
 QString MainWindow::pendingLiveLogPath () const
@@ -17465,6 +17497,7 @@ void MainWindow::loadJtverseSettingsTab ()
   v.diag = m_diagConfig;
   v.dupeWindowDays = m_multiQsoSequencer.dupeWindowDays ();
   v.showRecent = m_showRecent;
+  v.clearSpot = m_clearSpotEnabled;
   v.recentCount = m_recentCount;
   v.dummyLoadTestMode = m_txGate.dummyLoadTestMode;
   v.clipFallbackActive = m_txGate.clipFallbackActive;
@@ -17505,6 +17538,7 @@ void MainWindow::applyJtverseSettingsTab ()
   m_multiQsoSequencer.setPriorityConfig (v.priority);
   m_multiQsoSequencer.setDupeWindowDays (v.dupeWindowDays);
   m_showRecent = v.showRecent;
+  m_clearSpotEnabled = v.clearSpot;
   m_recentCount = qBound (3, v.recentCount, 6);
   applyAlpha4DisplaySettings ();
 
@@ -17550,6 +17584,7 @@ void MainWindow::applyJtverseSettingsTab ()
       m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
       m_settings->setValue (QStringLiteral ("MultiQSO/DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
       m_settings->setValue (QStringLiteral ("MultiQSO/ShowRecent"), m_showRecent);
+      m_settings->setValue (QStringLiteral ("MultiQSO/ClearSpot"), m_clearSpotEnabled);
       m_settings->setValue (QStringLiteral ("MultiQSO/RecentCount"), m_recentCount);
       m_settings->setValue (QStringLiteral ("Diagnostics/Enabled"), m_diagConfig.enabled);
       m_settings->setValue (QStringLiteral ("Diagnostics/SaveTxWav"), m_diagConfig.saveTxWav);

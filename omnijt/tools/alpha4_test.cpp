@@ -205,8 +205,9 @@ int main ()
     seq.processPeriod ({mk ("K5PO W1AAA -05")}, 0, T0 + 30, "20m", "FT8");
     auto m = mk ("CQ K7NEW DN31");
     auto r = seq.manualAdd (m, 0, T0 + 31, "20m", "FT8");
-    check (r.status == ManualAddStatus::Replaced && r.replacedCall == "W2BBB" && has (seq, "K7NEW"),
-           "all full: manual pick replaces the least-advanced automatic pre-report slot (W2BBB)");
+    // alpha11: W2BBB called us and we answered with a report, so it is kept.
+    check (r.status == ManualAddStatus::QueuedNext && has (seq, "W2BBB") && !has (seq, "K7NEW"),
+           "all full: slots that answered callers with a report are kept; manual pick waits in Next");
     check (has (seq, "W1AAA"), "slot at R-report kept");
   }
   {

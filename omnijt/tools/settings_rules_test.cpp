@@ -313,8 +313,9 @@ int main ()
     auto rare = mk ("K5PO P5BBB PM29"); rare.neededDxcc = true;
     s3.processPeriod ({rare}, 0, 1735490030, "20m", "FT8");
     t = join (types);
-    check (t == "pick:W1AAA,retry:W1AAA,bump:P5BBB", "bump event (after an unanswered retry): " + t);
-    check (reasons.size () == 3 && reasons[2] == "needed DXCC replaced W1AAA", "bump reason names the bumped call");
+    // alpha11: W1AAA called us and was answered with a report; kept through its tries.
+    check (t.find ("bump:") == std::string::npos && t.find ("pick:W1AAA") == 0, "no bump of a caller we answered with a report: " + t);
+    check (s3.qsoSlots ()[0].call == "W1AAA", "W1AAA kept after needed DXCC called");
   }
 
   std::cout << "\nDupe gate (same call, band, mode, UTC day)\n";

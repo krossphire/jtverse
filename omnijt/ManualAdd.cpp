@@ -444,7 +444,10 @@ ManualAddResult MultiQsoSequencer::manualAdd (DecodedInput const& d, int rxPerio
     {
       auto const& s = slots_[static_cast<size_t> (i)];
       if (s.isEmpty () || s.pinned || s.paused) continue;
-      if (s.step != QsoStep::Grid && s.step != QsoStep::Report) continue;
+      // alpha11: a slot that has answered a caller with a report (Report) is a
+      // started QSO and is kept through its tries; only pre-report Grid slots
+      // (we called a CQing station, no report yet) may be replaced.
+      if (s.step != QsoStep::Grid) continue;
       int const st = static_cast<int> (s.step);
       if (best < 0 || st < bestStep || (st == bestStep && s.tries > mostTries))
         {

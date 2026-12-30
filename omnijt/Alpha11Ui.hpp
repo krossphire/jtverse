@@ -1,0 +1,130 @@
+// JTverse, GPL-3, derived from WSJT-X/WSJT-Z
+// alpha11 UI helpers (Qt-free): decode-pass dedupe decisions, slot card text,
+// and the "Finishing N QSO(s)..." note.
+
+#ifndef OMNIJT_ALPHA11_UI_HPP_
+#define OMNIJT_ALPHA11_UI_HPP_
+
+#include "omnijt/MultiQsoSequencer.hpp"
+
+#include <map>
+#include <cctype>
+#include <string>
+#include <vector>
+
+namespace omnijt {
+
+// ---------------------------------------------------------------- decode dedupe
+// The FT8 multithreaded decoder (and FT4) can report the same transmission in an
+// early pass and again in the final pass, sometimes with a slightly different SNR.
+// Show it once per window and keep the better SNR.
+
+enum class DecodeShow { Show, Suppress, UpdateSnr };
+
+struct DecodeDedupeDecision {
+  DecodeShow action = DecodeShow::Show;
+  int previousSnr = -99;   // SNR currently displayed (for UpdateSnr)
+  int bestSnr = -99;       // SNR to display after this decision
+};
+
+class DecodePassDeduper
+{
+public:
+  // window: 0 = Band Activity, 1 = Rx Frequency.
+  // period: decode time field ("232445"), message: decoded message text.
+  DecodeDedupeDecision decide (int window, std::string const& period, std::string const& message,
+                               int /*freqHz*/, int snr)
+  {
+    DecodeDedupeDecision d;
+    if (period != period_)
+      {
+        seen_.clear ();
+        period_ = period;
+      }
+    std::string const key = std::to_string (window) + "|" + squash (message);
+    auto it = seen_.find (key);
+    if (it == seen_.end ())
+      {
+        seen_[key] = snr;
+        d.action = DecodeShow::Show;
+        d.bestSnr = snr;
+        return d;
+      }
+    d.previousSnr = it->second;
+    if (snr > it->second)
+      {
+        it->second = snr;
+        d.action = DecodeShow::UpdateSnr;
+        d.bestSnr = snr;
+      }
+    else
+      {
+        d.action = DecodeShow::Suppress;
+        d.bestSnr = it->second;
+      }
+    return d;
+  }
+
+  void reset () { seen_.clear (); period_.clear (); }
+
+private:
+  static std::string squash (std::string const& s)
+  {
+    std::string out;
+    bool space = false;
+    for (char c : s)
+      {
+        if (c == ' ' || c == '\t') { space = true; continue; }
+        if (space && !out.empty ()) out += ' ';
+        space = false;
+        out += static_cast<char> (std::toupper (static_cast<unsigned char> (c)));
+      }
+    return out;
+  }
+
+  std::map<std::string, int> seen_;
+  std::string period_;
+};
+
+// ---------------------------------------------------------------- slot cards
+
+// Message the slot is expected to send on its next transmission after the
+// current one, assuming the partner answers normally. Empty when unknown or done.
+inline std::string followingTxMessage (QsoSlot const& s, std::string const& myCall)
+{
+  if (s.isEmpty () || s.call.empty () || s.step == QsoStep::Logged) return {};
+  std::string const head = s.call + " " + myCall + " ";
+  switch (s.step)
+    {
+    case QsoStep::Grid:    return head + (s.rptSent.empty () ? std::string ("-00") : s.rptSent);
+    case QsoStep::Report:  return head + "RR73";
+    case QsoStep::RReport: return head + "73";
+    case QsoStep::RR73:    return {};
+    default: return {};
+    }
+}
+
+// ---------------------------------------------------------------- finishing note
+
+// Active QSOs (not empty, not logged) held in slots.
+inline int activeQsoCount (std::vector<QsoSlot> const& qslots)
+{
+  int n = 0;
+  for (auto const& s : qslots)
+    if (!s.isEmpty () && s.step != QsoStep::Logged) ++n;
+  return n;
+}
+
+// "Finishing 1 QSO..." / "Finishing 2 QSOs..." while extra slots drain after Max
+// QSOs was lowered; empty when not draining.
+inline std::string finishingNote (int maxQsos, int effectiveMaxQsos, std::vector<QsoSlot> const& qslots)
+{
+  if (effectiveMaxQsos <= maxQsos) return {};
+  int const n = activeQsoCount (qslots);
+  if (n <= 0) return {};
+  return "Finishing " + std::to_string (n) + (n == 1 ? " QSO\xE2\x80\xA6" : " QSOs\xE2\x80\xA6");
+}
+
+} // namespace omnijt
+
+#endif

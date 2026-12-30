@@ -105,6 +105,10 @@ namespace omnijt
     m_showRecent = new QCheckBox (tr ("Show the Recent row (last completed QSOs)"), mq);
     m_showRecent->setToolTip (tr ("A tidy running list of your last completed QSOs under the slot strip, newest on the left. Also shown when Max QSOs is 1."));
     mqForm->addRow (QString (), m_showRecent);
+    m_clearSpot = new QCheckBox (tr ("Auto-place TX in clearest spot"), mq);
+    m_clearSpot->setChecked (true);
+    m_clearSpot->setToolTip (tr ("Before the first transmission and between QSOs, move Tx Freq to the clearest spot in the passband. Never moves during a QSO, while Hold Tx Freq is on, or after you set Tx Freq yourself."));
+    mqForm->addRow (QString (), m_clearSpot);
     m_recentCount = new QSpinBox (mq);
     m_recentCount->setRange (3, 6);
     m_recentCount->setMaximumWidth (60);
@@ -474,6 +478,7 @@ namespace omnijt
       m_dupeWindow->setCurrentIndex (di >= 0 ? di : m_dupeWindow->findData (30));
     }
     m_showRecent->setChecked (v.showRecent);
+    m_clearSpot->setChecked (v.clearSpot);
     m_recentCount->setValue (qBound (3, v.recentCount, 6));
     buildRuleList (v.priority);
     m_favorites->setPlainText (callsToText (v.priority.favorites));
@@ -525,6 +530,7 @@ namespace omnijt
     v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
     v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
     v.showRecent = m_showRecent->isChecked ();
+    v.clearSpot = m_clearSpot->isChecked ();
     v.recentCount = m_recentCount->value ();
     v.priority.rules.clear ();
     for (int i = 0; i < m_rules->count (); ++i)
