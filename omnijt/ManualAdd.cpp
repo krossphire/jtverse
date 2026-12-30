@@ -520,18 +520,24 @@ bool MultiQsoSequencer::noteExternalLog (std::string const& call, std::string co
   for (auto& s : slots_)
     {
       if (s.isEmpty () || s.step == QsoStep::Logged || normalizeCall (s.call) != normalizeCall (call)) continue;
+      bool const alreadyHeld = s.logged;
       // Preserve a final sign-off if the operator logged the contact before it was sent.
       if (s.step != QsoStep::RR73) s.nextTxMessage.clear ();
       s.step = QsoStep::Logged;
+      s.logged = true;
       s.paused = false;
       s.timeOffUtcSec = nowUtcSec;
-      CompletedQso q;
-      q.call = s.call; q.grid = s.grid; q.country = s.country;
-      q.rptSent = s.rptSent; q.rptRcvd = s.rptRcvd;
-      q.band = band; q.mode = mode; q.distanceKm = s.distanceKm; q.freqHz = s.freqHz; q.txFreqHz = s.txFreqHz;
-      q.timeOnUtcSec = s.timeOnUtcSec; q.timeOffUtcSec = nowUtcSec;
-      q.newDxcc = s.neededDxcc; q.newBand = s.neededDxccOnBand; q.newCall = s.newCall;
-      heldLogged_.push_back (q);
+      if (!alreadyHeld)
+        {
+          CompletedQso q;
+          q.call = s.call; q.grid = s.grid; q.country = s.country;
+          q.rptSent = s.rptSent; q.rptRcvd = s.rptRcvd;
+          q.band = band; q.mode = mode; q.distanceKm = s.distanceKm;
+          q.freqHz = s.freqHz; q.txFreqHz = s.txFreqHz;
+          q.timeOnUtcSec = s.timeOnUtcSec; q.timeOffUtcSec = nowUtcSec;
+          q.newDxcc = s.neededDxcc; q.newBand = s.neededDxccOnBand; q.newCall = s.newCall;
+          heldLogged_.push_back (q);
+        }
       emitManual (eventCb_, "complete", s.index, s.call, "logged through the Log QSO path", "", s.txParity);
       changed = true;
       break;
