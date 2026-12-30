@@ -17279,7 +17279,10 @@ void MainWindow::runMultiQsoPeriod ()
       int const displaySlots = std::max (
         m_multiQsoSequencer.maxQsos (), static_cast<int> (res.qsoSlots.size ()));
       if (m_multiQsoStrip->slotCount () != displaySlots)
-        m_multiQsoStrip->setSlotCount (displaySlots);
+        {
+          m_multiQsoStrip->setSlotCount (displaySlots);
+          jtverseUpdateCompactLayout ();
+        }
       m_multiQsoStrip->setUseMiles (m_config.miles ());
       m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalLiveLogged);
       m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);

@@ -180,6 +180,7 @@ struct QsoSlot {
   bool rReportSent = false; // alpha12: we transmitted R+report to this station
   bool logged = false;      // alpha12: already logged (slot may stay for courtesy RR73)
   bool partnerReplied = false; // alpha14: true once partner sent us anything addressed to us
+  uint64_t generation = 0;     // alpha14: fill generation for Max QSOs 1 drain
 
   bool isEmpty () const { return step == QsoStep::Empty; }
 };
@@ -295,6 +296,7 @@ public:
   // G4: true if any slot (including extra draining slots above maxQsos_) is active.
   bool hasActiveSlots () const;
   void pruneExtraSlots ();
+  bool hasDrainingSlots () const;
   // alpha10 review: Max QSOs, or the slot count while extra slots above a lowered
   // limit are still draining. Use for TX stream caps, the TX gate and path choice.
   int effectiveMaxQsos () const
@@ -456,6 +458,8 @@ private:
   bool operatorManual_ = false;
   bool lateDecode_ = false;
   bool wrapUp_ = false;
+  uint64_t slotGen_ = 0;
+  uint64_t drainCutoffGen_ = 0;
   void popNext (int index);
   void pruneCallers (int64_t nowUtcSec);
   int bestCaller (int64_t nowUtcSec) const;

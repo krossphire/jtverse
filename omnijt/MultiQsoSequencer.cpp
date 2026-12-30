@@ -445,6 +445,14 @@ void MultiQsoSequencer::setMaxQsos (int maxQsos)
       clearSingle ();
     }
   maxQsos_ = next;
+  if (maxQsos_ <= 1 && slots_.size () > 1)
+    {
+      if (drainCutoffGen_ == 0) drainCutoffGen_ = slotGen_;
+    }
+  else if (maxQsos_ > 1)
+    {
+      drainCutoffGen_ = 0;
+    }
   // G4: lowering Max QSOs mid-QSO never drops active slots. Only grow if
   // needed, or trim trailing empty/finished slots above the new limit.
   if (slots_.size () < static_cast<size_t> (maxQsos_))
@@ -470,16 +478,33 @@ bool MultiQsoSequencer::hasActiveSlots () const
   return false;
 }
 
+bool MultiQsoSequencer::hasDrainingSlots () const
+{
+  if (maxQsos_ > 1 || drainCutoffGen_ == 0) return false;
+  for (auto const& s : slots_)
+    {
+      if (!s.isEmpty () && s.step != QsoStep::Logged
+          && s.generation > 0 && s.generation <= drainCutoffGen_)
+        {
+          return true;
+        }
+    }
+  return false;
+}
+
 void MultiQsoSequencer::pruneExtraSlots ()
 {
   while (slots_.size () > static_cast<size_t> (maxQsos_)
          && (slots_.back ().isEmpty () || slots_.back ().step == QsoStep::Logged))
     {
-      // alpha10 review: lowered to 1 with a QSO still active in slot 1. Keep the
-      // trailing empty slots so slots_.size() > maxQsos_ keeps marking the drain,
-      // and the multi-QSO path keeps running until that QSO finishes.
-      if (maxQsos_ <= 1 && hasActiveSlots ()) break;
+      // alpha14 item 6: only wait for QSOs that were already active when Max QSOs
+      // was lowered to 1. New picks after the switch do not extend the drain.
+      if (maxQsos_ <= 1 && hasDrainingSlots ()) break;
       slots_.pop_back ();
+    }
+  if (slots_.size () <= static_cast<size_t> (maxQsos_))
+    {
+      drainCutoffGen_ = 0;
     }
 }
 
@@ -491,6 +516,7 @@ void MultiQsoSequencer::setMaxTries (int maxTries)
 void MultiQsoSequencer::reset ()
 {
   wrapUp_ = false;
+  drainCutoffGen_ = 0;
   clearNext ();
   heldLogged_.clear ();
   slots_.resize (static_cast<size_t> (maxQsos_));
@@ -690,6 +716,7 @@ void MultiQsoSequencer::fillSlot (QsoSlot& slot,
   slot.neededDxcc = c.neededDxcc;
   slot.neededDxccOnBand = c.neededDxccOnBand;
   slot.newCall = c.newCall;
+  slot.generation = ++slotGen_;
   slot.tries = 1;
   slot.timeOnUtcSec = nowUtcSec;
   slot.timeOffUtcSec = nowUtcSec;

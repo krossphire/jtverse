@@ -662,6 +662,7 @@ std::vector<CompletedQso> MultiQsoSequencer::clearActiveForQsy (int64_t nowUtcSe
                                                                std::string const& mode)
 {
   wrapUp_ = false;
+  drainCutoffGen_ = 0;
   auto completed = flushCompletedRr73Sent (nowUtcSec, band, mode);
   slots_.assign (static_cast<size_t> (maxQsos_), QsoSlot {});
   for (int i = 0; i < maxQsos_; ++i) slots_[static_cast<size_t> (i)].index = i;

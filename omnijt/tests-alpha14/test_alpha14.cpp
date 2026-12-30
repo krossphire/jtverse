@@ -267,6 +267,35 @@ void testItem5_LateReplySwap ()
   handoff.endPeriod ();
 }
 
+
+void testItem6_MaxQsos1DrainEnds ()
+{
+  MultiQsoSequencer seq;
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMaxQsos (2);
+  seq.setMode (SequencerMode::Run);
+
+  // Start 1 QSO in slot 0 (KM4VNP) while Max QSOs is 2
+  seq.processPeriod ({ makeDecode ("K5PO KM4VNP -10", -8, 1000) }, 1, 151400, "20m", "FT8");
+  seq.noteMultiTransmission ("KM4VNP K5PO R-08", 1000);
+  check (seq.effectiveMaxQsos () == 2 && seq.qsoSlots ()[0].call == "KM4VNP", "setup: KM4VNP active in slot 0 at Max 2");
+
+  // Operator lowers Max QSOs to 1 mid-QSO: drain stays active while KM4VNP finishes
+  seq.setMaxQsos (1);
+  check (seq.maxQsos () == 1 && seq.effectiveMaxQsos () == 2 && seq.multiQsoPathActive (),
+         "lowering to 1 mid-QSO keeps multi path open while pre-switch QSO finishes");
+
+  // KM4VNP sends RR73 (completes) AND in the very same period Auto CQ gets a new caller KR4OKE
+  auto r = seq.processPeriod ({
+    makeDecode ("K5PO KM4VNP RR73", -8, 1000),
+    makeDecode ("K5PO KR4OKE -05", -6, 1200),
+  }, 1, 151430, "20m", "FT8");
+  check (r.completed.size () == 1 && r.completed[0].call == "KM4VNP", "pre-switch KM4VNP completed");
+  // Even if KR4OKE was picked into slot 0, KR4OKE is post-switch -> drain MUST end and prune slot 1!
+  check (seq.effectiveMaxQsos () == 1 && seq.qsoSlots ().size () == 1 && !seq.multiQsoPathActive (),
+         "drain ends once pre-switch QSO finishes even when Auto CQ refills slot 0");
+}
+
 } // namespace
 
 int main ()
@@ -276,6 +305,7 @@ int main ()
   testItem3_WrapUpMode ();
   testItem4_PrioritizeCallers ();
   testItem5_LateReplySwap ();
+  testItem6_MaxQsos1DrainEnds ();
   std::cout << "test_alpha14: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }
