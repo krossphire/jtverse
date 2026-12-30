@@ -174,6 +174,7 @@ struct QsoSlot {
   bool txPendingReply = false; // G2: transmitted since last own-cycle retry check
   bool fresh = false;       // promoted between decode periods; don't count a retry yet
   bool rr73Sent = false;    // alpha12: we transmitted RR73/RRR/73 to this station
+  bool rReportSent = false; // alpha12: we transmitted R+report to this station
   bool logged = false;      // alpha12: already logged (slot may stay for courtesy RR73)
 
   bool isEmpty () const { return step == QsoStep::Empty; }
@@ -345,9 +346,15 @@ public:
   bool logAndMoveOn (int index, int64_t nowUtcSec,
                      std::string const& band, std::string const& mode,
                      CompletedQso * outQso, PeriodResult * released = nullptr);
+  // alpha12: log any QSO whose RR73/RRR/73 has already gone out, without waiting
+  // for the next decode period. Safe to call more than once; already-logged slots are skipped.
+  std::vector<CompletedQso> flushCompletedRr73Sent (int64_t nowUtcSec,
+                                                    std::string const& band, std::string const& mode);
   // alpha12: clear active slots, Next queue and waiting callers on band/mode/dial QSY.
-  // Unfinished QSOs are not logged; sessionWorked_ is preserved so completed QSOs stay dupes.
-  void clearActiveForQsy ();
+  // Completed RR73-sent QSOs are returned so the caller can log them; unfinished QSOs are not logged.
+  // sessionWorked_ is preserved so completed QSOs stay dupes.
+  std::vector<CompletedQso> clearActiveForQsy (int64_t nowUtcSec,
+                                               std::string const& band, std::string const& mode);
   // Log QSO completed through the stock dialog. Does not create another log entry.
   bool noteExternalLog (std::string const& call, std::string const& band, std::string const& mode,
                         int64_t nowUtcSec, PeriodResult * released = nullptr);
@@ -445,6 +452,8 @@ private:
   SequencerEventCallback eventCb_;
 
   void emitEvent (SequencerEventInfo const& ev) const { if (eventCb_) eventCb_ (ev); }
+  void appendRr73SentCompletions (PeriodResult& result, int64_t nowUtcSec,
+                                  std::string const& band, std::string const& mode);
 
   static std::string upperTrim (std::string const& s);
   static std::string stripBrackets (std::string const& s);

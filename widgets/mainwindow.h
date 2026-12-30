@@ -1268,6 +1268,8 @@ private:
   void jtverseSyncMultiUi (bool rebuildTx);
   void jtverseSyncMultiUiImpl (bool rebuildTx);
   void jtverseAddReleased (omnijt::PeriodResult const& res);
+  void jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> completed);
+  void jtverseFlushRr73SentLogs ();
   void jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q);
   bool m_mqSession {false};
   bool m_mqWritingLiveLog {false};
@@ -1301,7 +1303,8 @@ private:
   void jtverseEnsureTabToggleButton ();
   void jtverseApplyTabCollapse ();
   void jtverseCheckContextChange ();
-  void jtverseClearSlotsOnContextChange (QString const& reason);
+  void jtverseClearSlotsOnContextChange (QString const& reason, QString const& prevBand,
+                                         QString const& prevMode, Frequency prevDial);
   QToolButton * m_jtverseTabsToggle {nullptr};
   bool m_jtverseTabsCollapsed {true};
   bool m_jtverseControlsWasHidden {false};

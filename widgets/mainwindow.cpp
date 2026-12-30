@@ -3604,7 +3604,8 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
   if (object == &mode_switch_status_label && event->type () == QEvent::MouseButtonPress)
     {
       auto * mouse_event = static_cast<QMouseEvent *> (event);
-      if (mouse_event->button () == Qt::LeftButton && ui->cb_autoModeSwitch->isChecked ())
+      if (mouse_event->button () == Qt::LeftButton && ui && ui->cb_autoModeSwitch
+          && ui->cb_autoModeSwitch->isChecked ())
         {
           ui->cb_autoModeSwitch->setChecked (false);
         }
@@ -3616,13 +3617,13 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
     case QEvent::KeyPress:
       // fall through
     case QEvent::MouseButtonPress:
-      if (object == ui->cbAutoCall)
+      if (ui && ui->cbAutoCall && object == ui->cbAutoCall)
         {
           auto const* mouse = static_cast<QMouseEvent const *> (event);
           if (mouse->button () == Qt::RightButton)
             {
               bool const enable_pileup_mode = !m_config.pileupMode ();
-              if (enable_pileup_mode && !ui->cb_filtering->isChecked())
+              if (enable_pileup_mode && ui->cb_filtering && !ui->cb_filtering->isChecked())
                 {
                   ui->cb_filtering->setChecked(true);
                 }
@@ -3631,13 +3632,13 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
             }
         }
       // Z
-      if (object == ui->EraseButton) {
+      if (ui && ui->EraseButton && object == ui->EraseButton) {
         auto const *mouseEvent = static_cast<QMouseEvent const *> (event);
         if (mouseEvent->button() == Qt::RightButton) {
           clearDX();
-          ui->tx5->clearEditText();  // match triple-click behavior
-          if (ui->cbAutoCall->isChecked()) {
-            ui->stopTxButton->click (); // halt any transmission
+          if (ui->tx5) ui->tx5->clearEditText();  // match triple-click behavior
+          if (ui->cbAutoCall && ui->cbAutoCall->isChecked()) {
+            if (ui->stopTxButton) ui->stopTxButton->click (); // halt any transmission
             if (m_zdebug) log("Tx stopped by right-click on Erase button");
           }
           return true; // eat the event
@@ -4027,6 +4028,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
   // to JTverse's own data folder (never in-progress QSOs, never WSJT-Z files,
   // no pop-up dialog), whether or not the log dialog is open.
   m_multiQsoLogTimer.stop ();
+  jtverseFlushRr73SentLogs ();
   {
     auto const pendingLive = m_multiQsoLogQueue.peekPendingLive ();
     QString const pendingPath = pendingLiveLogPath ();
@@ -7298,6 +7300,7 @@ void MainWindow::guiUpdate()
     if(m_restart) {
       if (m_useMultiStreamSentinelThisPeriod && !m_tune && !m_mqEchoStreams.empty ())
         {
+          bool const liveTx = !m_diskData && !m_txGate.dummyLoadTestMode;
           for (auto const& stream : m_mqEchoStreams)
             {
               QString const text = QString::fromStdString (stream.message).trimmed ();
@@ -7306,7 +7309,9 @@ void MainWindow::guiUpdate()
               if (m_config.TX_messages ())
                 ui->decodedTextBrowser2->displayTransmittedText (text, m_mode, freq,
                       m_bFastMode, m_TRperiod, false);
+              if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message);
             }
+          if (liveTx) jtverseFlushRr73SentLogs ();
           m_mqTx.echoDue = false;
         }
       else write_all("Tx",m_currentMessage);
@@ -7446,6 +7451,7 @@ void MainWindow::guiUpdate()
                         m_bFastMode, m_TRperiod, false);
                 if (liveTx) m_multiQsoSequencer.noteMultiTransmission (stream.message);
               }
+            if (liveTx) jtverseFlushRr73SentLogs ();
             m_mqTx.initialEchoDone = true;
           }
         else if(!m_tune) write_all("Tx",m_currentMessage);
@@ -17167,19 +17173,7 @@ void MainWindow::runMultiQsoPeriod ()
   double const periodSec = (m_mode == "FT4") ? 7.5 : 15.0;
   omnijt::Diag::instance ().addActivePeriodTime (maxQsos, periodSec);
 
-  for (auto q : res.completed)
-    {
-#if !OMNIJT_RX_ONLY
-      // Only on-air contacts go to the real log.
-      q.live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
-#else
-      q.live = false;
-#endif
-      q.dialFreqHz = static_cast<int64_t> (m_freqNominal);
-      m_multiQsoSequencer.markReleasedOrigin (q.call, q.live, q.dialFreqHz);
-      if (q.live) m_multiQsoLogQueue.enqueue (q);
-      omnijt::Diag::instance ().recordQsoOutcome (maxQsos, true, 4);
-    }
+  jtverseEnqueueCompleted (res.completed);
 
   // Collect sequencer TX messages (capped to min(maxQsos, 3)) for the upcoming TX period.
   std::vector<std::string> txMsgs;

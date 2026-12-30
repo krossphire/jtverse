@@ -902,6 +902,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
             {
               auto& s = slots_[static_cast<size_t> (i)];
               if (s.isEmpty () || s.step == QsoStep::Logged || s.logged || s.transmitted) continue;
+              if (stripBrackets (d.toCall) != myCall_) continue;
               if (normalizeCall (s.call) != from) continue;
               if (d.snr > s.snr)
                 {
@@ -1014,44 +1015,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
   // transmitted RR73 (s.rr73Sent), the QSO is complete and logged immediately
   // without waiting for the partner's final 73. The slot stays in QsoStep::RR73
   // to send courtesy RR73 repeats up to maxTries_ if the partner didn't copy.
-  if (!singleBridge_)
-    {
-      for (int i = 0; i < slotCount; ++i)
-        {
-          auto& s = slots_[static_cast<size_t> (i)];
-          if (s.isEmpty () || s.step != QsoStep::RR73 || !s.rr73Sent || s.logged) continue;
-          s.logged = true;
-          s.timeOffUtcSec = nowUtcSec;
-          CompletedQso q;
-          q.call = s.call;
-          q.grid = s.grid;
-          q.country = s.country;
-          q.rptSent = s.rptSent;
-          q.rptRcvd = s.rptRcvd;
-          q.band = band;
-          q.mode = mode;
-          q.distanceKm = s.distanceKm;
-          q.freqHz = s.freqHz;
-          q.timeOnUtcSec = s.timeOnUtcSec;
-          q.timeOffUtcSec = nowUtcSec;
-          q.newDxcc = s.neededDxcc;
-          q.newBand = s.neededDxccOnBand;
-          q.newCall = s.newCall;
-          q.live = s.transmitted;
-          result.completed.push_back (q);
-          sessionWorked_.note (s.call, band, mode, nowUtcSec);
-          heldLogged_.push_back (q);
-          SequencerEventInfo ev;
-          ev.type = "complete";
-          ev.slot = i;
-          ev.call = s.call;
-          ev.reason = "QSO completed (RR73 sent)";
-          ev.message = s.nextTxMessage;
-          ev.retries = s.tries;
-          ev.txParity = s.txParity;
-          emitEvent (ev);
-        }
-    }
+  appendRr73SentCompletions (result, nowUtcSec, band, mode);
 
   // Step 2: Increment tries on non-advancing slots; drop after maxTries_ tries.
   for (int i = 0; i < slotCount; ++i)
@@ -1407,6 +1371,10 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
         {
           s.transmitted = true;
           s.txPendingReply = true;
+          if (s.step == QsoStep::RReport && d.kind == MessageKind::RReport)
+            {
+              s.rReportSent = true;
+            }
           if (s.step == QsoStep::RR73
               && (d.kind == MessageKind::RR73 || d.kind == MessageKind::RRR || d.kind == MessageKind::SeventyThree))
             {
@@ -1415,6 +1383,57 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
           break;
         }
     }
+}
+
+void MultiQsoSequencer::appendRr73SentCompletions (PeriodResult& result, int64_t nowUtcSec,
+                                                   std::string const& band, std::string const& mode)
+{
+  if (singleBridge_) return;
+  int const slotCount = static_cast<int> (slots_.size ());
+  for (int i = 0; i < slotCount; ++i)
+    {
+      auto& s = slots_[static_cast<size_t> (i)];
+      if (s.isEmpty () || s.step != QsoStep::RR73 || !s.rr73Sent || s.logged) continue;
+      s.logged = true;
+      s.timeOffUtcSec = nowUtcSec;
+      CompletedQso q;
+      q.call = s.call;
+      q.grid = s.grid;
+      q.country = s.country;
+      q.rptSent = s.rptSent;
+      q.rptRcvd = s.rptRcvd;
+      q.band = band;
+      q.mode = mode;
+      q.distanceKm = s.distanceKm;
+      q.freqHz = s.freqHz;
+      q.timeOnUtcSec = s.timeOnUtcSec;
+      q.timeOffUtcSec = nowUtcSec;
+      q.newDxcc = s.neededDxcc;
+      q.newBand = s.neededDxccOnBand;
+      q.newCall = s.newCall;
+      q.live = s.transmitted;
+      result.completed.push_back (q);
+      sessionWorked_.note (s.call, band, mode, nowUtcSec);
+      heldLogged_.push_back (q);
+      SequencerEventInfo ev;
+      ev.type = "complete";
+      ev.slot = i;
+      ev.call = s.call;
+      ev.reason = "QSO completed (RR73 sent)";
+      ev.message = s.nextTxMessage;
+      ev.retries = s.tries;
+      ev.txParity = s.txParity;
+      emitEvent (ev);
+    }
+}
+
+std::vector<CompletedQso> MultiQsoSequencer::flushCompletedRr73Sent (int64_t nowUtcSec,
+                                                                    std::string const& band,
+                                                                    std::string const& mode)
+{
+  PeriodResult result;
+  appendRr73SentCompletions (result, nowUtcSec, band, mode);
+  return result.completed;
 }
 
 void MultiQsoSequencer::markReleasedOrigin (std::string const& call, bool live, int64_t dialFreqHz)

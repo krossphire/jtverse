@@ -494,7 +494,7 @@ bool MultiQsoSequencer::dropAndBackfill (int index, int64_t nowUtcSec, PeriodRes
   waitingCallers_.erase (std::remove_if (waitingCallers_.begin (), waitingCallers_.end (),
     [&] (WaitingCaller const& w) { return normalizeCall (w.input.fromCall) == call; }),
     waitingCallers_.end ());
-  if (before.step == QsoStep::Logged)
+  if (before.logged || before.step == QsoStep::Logged)
     {
       for (auto it = heldLogged_.begin (); it != heldLogged_.end (); ++it)
         {
@@ -556,7 +556,10 @@ bool MultiQsoSequencer::canLogAndMoveOn (QsoSlot const& s)
 {
   if (s.isEmpty () || s.step == QsoStep::Logged || s.logged) return false;
   if (s.rptSent.empty () || s.rptRcvd.empty ()) return false;
-  return s.step == QsoStep::RReport || s.step == QsoStep::RR73;
+  // Both reports are exchanged once we have received theirs and, in Hunt, once
+  // our R+report has actually gone out. At RR73 we already sent our report.
+  if (s.step == QsoStep::RR73) return true;
+  return s.step == QsoStep::RReport && s.rReportSent;
 }
 
 bool MultiQsoSequencer::logAndMoveOn (int index, int64_t nowUtcSec,
@@ -605,8 +608,11 @@ bool MultiQsoSequencer::logAndMoveOn (int index, int64_t nowUtcSec,
   return true;
 }
 
-void MultiQsoSequencer::clearActiveForQsy ()
+std::vector<CompletedQso> MultiQsoSequencer::clearActiveForQsy (int64_t nowUtcSec,
+                                                               std::string const& band,
+                                                               std::string const& mode)
 {
+  auto completed = flushCompletedRr73Sent (nowUtcSec, band, mode);
   slots_.assign (static_cast<size_t> (maxQsos_), QsoSlot {});
   for (int i = 0; i < maxQsos_; ++i) slots_[static_cast<size_t> (i)].index = i;
   hasNext_ = false;
@@ -615,6 +621,7 @@ void MultiQsoSequencer::clearActiveForQsy ()
   heldLogged_.clear ();
   lastSnr_.clear ();
   clearSingle ();
+  return completed;
 }
 
 } // namespace omnijt
