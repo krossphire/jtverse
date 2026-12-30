@@ -167,6 +167,7 @@ PriorityConfig PriorityConfig::defaults ()
 {
   PriorityConfig cfg;
   cfg.alwaysPrioritizeNeededDxcc = true;
+  cfg.prioritizeCallers = true;
   for (auto const& ri : kRules) cfg.rules.push_back ({ri.rule, ri.defaultEnabled});
   return cfg;
 }
@@ -193,6 +194,7 @@ PriorityConfig PriorityConfig::deserialize (std::string const& s)
   if (trimCopy (s).empty ()) return defaults ();
   PriorityConfig cfg;
   cfg.alwaysPrioritizeNeededDxcc = true;
+  cfg.prioritizeCallers = true;
   std::istringstream iss (s);
   std::string item;
   while (std::getline (iss, item, ','))
@@ -836,6 +838,30 @@ int MultiQsoSequencer::findBumpableSlot () const
   return bestIdx;
 }
 
+int MultiQsoSequencer::findUnansweredBumpableSlot () const
+{
+  // alpha14 item 4: may replace a slot that has had at least one try with no
+  // reply from its partner. Never replace a needed DXCC, pinned/paused slot,
+  // or any slot whose partner has sent us anything.
+  int bestIdx = -1;
+  int mostTries = -1;
+  for (int i = 0; i < maxQsos_; ++i)
+    {
+      auto const& s = slots_[static_cast<size_t> (i)];
+      if (s.isEmpty ()) continue;
+      if (s.neededDxcc) continue;
+      if (s.pinned || s.paused) continue;
+      if (s.partnerReplied || s.step != QsoStep::Grid) continue;
+      if (!s.transmitted && s.tries < 2) continue;
+      if (bestIdx < 0 || s.tries > mostTries)
+        {
+          bestIdx = i;
+          mostTries = s.tries;
+        }
+    }
+  return bestIdx;
+}
+
 PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& decodes,
                                                int rxPeriodParity,
                                                int64_t nowUtcSec,
@@ -1266,9 +1292,63 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
-  // Step 4: Fill empty slots, then allow needed DXCC to bump a pre-report slot.
+  // Step 4: Fill empty slots, then allow needed DXCC (and prioritized callers) to bump.
   std::unordered_set<size_t> usedMulti;
   size_t candIdx = 0;
+
+  // alpha14 item 4: in Hunt mode with prioritizeCallers ON, a station calling us
+  // directly takes the next free slot ahead of normal CQs, but never ahead of a
+  // needed new DXCC when alwaysPrioritizeNeededDxcc is enabled.
+  if (multi && !operatorManual_ && mode_ == SequencerMode::Hunt && priority_.prioritizeCallers)
+    {
+      // First place any needed-DXCC CQ candidates if alwaysPrioritizeNeededDxcc is ON.
+      if (priority_.alwaysPrioritizeNeededDxcc)
+        {
+          for (int i = 0; i < maxQsos_ && candIdx < candidates.size (); ++i)
+            {
+              auto& s = slots_[static_cast<size_t> (i)];
+              if (!s.isEmpty ()) continue;
+              if (!candidates[candIdx].input->neededDxcc) break;
+              fillSlot (s, *candidates[candIdx].input, txParity, nowUtcSec);
+              SequencerEventInfo ev;
+              ev.type = "pick";
+              ev.slot = s.index;
+              ev.call = s.call;
+              ev.score = static_cast<double> (candidates[candIdx].score);
+              ev.reason = "hunt: needed DXCC CQ picked by priority";
+              ev.message = s.nextTxMessage;
+              ev.retries = s.tries;
+              ev.txParity = txParity;
+              emitEvent (ev);
+              ++candIdx;
+            }
+        }
+      // Next place waiting callers into any remaining free slots.
+      for (int i = 0; i < maxQsos_; ++i)
+        {
+          auto& s = slots_[static_cast<size_t> (i)];
+          if (!s.isEmpty ()) continue;
+          int const best = bestCaller (nowUtcSec);
+          if (best < 0) break;
+          WaitingCaller w = waitingCallers_[static_cast<size_t> (best)];
+          waitingCallers_.erase (waitingCallers_.begin () + best);
+          SequencerMode const savedMode = mode_;
+          mode_ = SequencerMode::Run;
+          fillSlot (s, w.input, w.txParity, nowUtcSec);
+          mode_ = savedMode;
+          SequencerEventInfo ev;
+          ev.type = "pick";
+          ev.slot = s.index;
+          ev.call = s.call;
+          ev.score = static_cast<double> (scoreCandidate (w.input));
+          ev.reason = "caller prioritized into free slot";
+          ev.message = s.nextTxMessage;
+          ev.retries = s.tries;
+          ev.txParity = w.txParity;
+          emitEvent (ev);
+        }
+    }
+
   for (int i = 0; i < maxQsos_ && candIdx < candidates.size (); ++i)
     {
       auto& s = slots_[static_cast<size_t> (i)];
@@ -1379,7 +1459,43 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
     }
 
-  // G4: once any extra slot above maxQsos_ is empty/finished, trim it.
+  // alpha14 item 4: when prioritizeCallers is ON and no slot is free, a station
+  // calling us replaces a slot that has had >= 1 try with no reply (never a needed
+  // DXCC or any slot whose partner has replied). Replaced station stays eligible.
+  if (multi && !operatorManual_ && priority_.prioritizeCallers)
+    {
+      pruneCallers (nowUtcSec);
+      while (!waitingCallers_.empty ())
+        {
+          int const best = bestCaller (nowUtcSec);
+          if (best < 0) break;
+          int const bumpIdx = findUnansweredBumpableSlot ();
+          if (bumpIdx < 0) break;
+          WaitingCaller w = waitingCallers_[static_cast<size_t> (best)];
+          waitingCallers_.erase (waitingCallers_.begin () + best);
+          std::string const bumped = slots_[static_cast<size_t> (bumpIdx)].call;
+          result.bumpedCalls.push_back (bumped);
+          SequencerMode const savedMode = mode_;
+          mode_ = SequencerMode::Run;
+          fillSlot (slots_[static_cast<size_t> (bumpIdx)], w.input, w.txParity, nowUtcSec);
+          mode_ = savedMode;
+          std::string const newCall = slots_[static_cast<size_t> (bumpIdx)].call;
+          result.callerBumpNotices.push_back (newCall + " replaced " + bumped);
+          SequencerEventInfo ev;
+          ev.type = "bump";
+          ev.slot = bumpIdx;
+          ev.call = newCall;
+          ev.score = static_cast<double> (scoreCandidate (w.input));
+          ev.reason = "caller replaced unanswered " + bumped;
+          ev.other = bumped;
+          ev.message = slots_[static_cast<size_t> (bumpIdx)].nextTxMessage;
+          ev.retries = slots_[static_cast<size_t> (bumpIdx)].tries;
+          ev.txParity = w.txParity;
+          emitEvent (ev);
+        }
+    }
+
+    // G4: once any extra slot above maxQsos_ is empty/finished, trim it.
   pruneExtraSlots ();
 
   // If Run mode and at least one slot is empty, record the CQ message.

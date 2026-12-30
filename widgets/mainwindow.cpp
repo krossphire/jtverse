@@ -1817,6 +1817,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("MultiQSO/TabsCollapsed", m_jtverseTabsCollapsed);
   m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
+  m_settings->setValue ("MultiQSO/PrioritizeCallers", m_multiQsoSequencer.priorityConfig ().prioritizeCallers);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
   m_settings->setValue ("MultiQSO/Favorites", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().favorites)));
   m_settings->setValue ("MultiQSO/Blocklist", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().blocklist)));
@@ -2108,6 +2109,7 @@ void MainWindow::readSettings()
     }
     auto pcfg = omnijt::PriorityConfig::deserialize (m_settings->value ("MultiQSO/PriorityRules").toString ().toStdString ());
     pcfg.alwaysPrioritizeNeededDxcc = m_settings->value ("MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
+    pcfg.prioritizeCallers = m_settings->value ("MultiQSO/PrioritizeCallers", true).toBool ();
     pcfg.favorites = omnijt::deserializeCallList (m_settings->value ("MultiQSO/Favorites").toString ().toStdString ());
     pcfg.blocklist = omnijt::deserializeCallList (m_settings->value ("MultiQSO/Blocklist").toString ().toStdString ());
     m_multiQsoSequencer.setPriorityConfig (pcfg);
@@ -17279,7 +17281,11 @@ void MainWindow::runMultiQsoPeriod ()
       m_multiQsoStrip->updateSlots (res.qsoSlots, res.cqMessage);
       refreshAlpha4Next ();
     }
-  jtverseAddReleased (res);
+  for (auto const& notice : res.callerBumpNotices)
+    {
+      jtverseAlert (2, QStringLiteral ("Caller: %1").arg (QString::fromStdString (notice)));
+    }
+    jtverseAddReleased (res);
   if (res.wrapUpDone)
     {
       jtverseFinishWrapUp ();
@@ -17614,6 +17620,7 @@ void MainWindow::applyJtverseSettingsTab ()
     {
       m_settings->setValue (QStringLiteral ("MultiQSO/MaxQSOs"), n);
       m_settings->setValue (QStringLiteral ("MultiQSO/AlwaysPrioritizeNeededDXCC"), v.priority.alwaysPrioritizeNeededDxcc);
+      m_settings->setValue (QStringLiteral ("MultiQSO/PrioritizeCallers"), v.priority.prioritizeCallers);
       m_settings->setValue (QStringLiteral ("MultiQSO/PriorityRules"), QString::fromStdString (v.priority.serialize ()));
       m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
       m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));

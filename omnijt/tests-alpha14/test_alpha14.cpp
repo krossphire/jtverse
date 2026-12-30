@@ -130,6 +130,100 @@ void testItem3_WrapUpMode ()
   check (!seq.wrapUpActive (), "QSY clears Wrap Up state");
 }
 
+
+void testItem4_PrioritizeCallers ()
+{
+  // Scenario A: 20m Dec 30 log reproduction — DL8GG calls while slot 1 is free and M0UTD CQs.
+  {
+    MultiQsoSequencer seq;
+    seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+    seq.setMaxQsos (2);
+    seq.setMode (SequencerMode::Hunt);
+    auto cfg = PriorityConfig::defaults ();
+    cfg.prioritizeCallers = true;
+    seq.setPriorityConfig (cfg);
+
+    // 14:35:15: VA3FDS picked into slot 0
+    seq.processPeriod ({ makeDecode ("CQ VA3FDS FN04", -6, 1527) }, 1, 143515, "20m", "FT8");
+    seq.noteMultiTransmission ("VA3FDS K5PO EM26", 1030);
+
+    // 14:35:45: DL8GG calls K5PO while M0UTD sends CQ DX; slot 1 is free
+    auto r = seq.processPeriod ({
+      makeDecode ("CQ DX M0UTD IO83", -4, 458),
+      makeDecode ("K5PO DL8GG -18", -12, 777),
+    }, 1, 143545, "20m", "FT8");
+    check (r.qsoSlots[1].call == "DL8GG", "DL8GG takes free slot 1 ahead of M0UTD CQ");
+    check (r.qsoSlots[1].nextTxMessage == "DL8GG K5PO R-12", "DL8GG gets R-report immediately");
+  }
+
+  // Scenario B: Both slots full (VA3FDS try 1 + M0UTD try 1, neither replied), DL8GG calls -> bumps unanswered slot!
+  {
+    MultiQsoSequencer seq;
+    seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+    seq.setMaxQsos (2);
+    seq.setMode (SequencerMode::Hunt);
+
+    seq.processPeriod ({
+      makeDecode ("CQ VA3FDS FN04", -6, 1527),
+      makeDecode ("CQ DX M0UTD IO83", -4, 458),
+    }, 1, 143545, "20m", "FT8");
+    seq.noteMultiTransmission ("VA3FDS K5PO EM26", 1030);
+    seq.noteMultiTransmission ("M0UTD K5PO EM26", 1090);
+
+    // Next period: VA3FDS replies, M0UTD still silent, DL8GG calls us
+    auto r = seq.processPeriod ({
+      makeDecode ("K5PO VA3FDS -02", -11, 1527),
+      makeDecode ("K5PO DL8GG -18", -13, 776),
+    }, 1, 143615, "20m", "FT8");
+    bool hasVa3 = (r.qsoSlots[0].call == "VA3FDS" && r.qsoSlots[0].step == QsoStep::RReport)
+               || (r.qsoSlots[1].call == "VA3FDS" && r.qsoSlots[1].step == QsoStep::RReport);
+    bool hasDl8 = (r.qsoSlots[0].call == "DL8GG" && r.qsoSlots[0].step == QsoStep::RReport)
+               || (r.qsoSlots[1].call == "DL8GG" && r.qsoSlots[1].step == QsoStep::RReport);
+    check (hasVa3, "replied slot VA3FDS is never bumped");
+    check (hasDl8, "DL8GG replaces unanswered M0UTD immediately");
+    check (r.callerBumpNotices.size () == 1, "callerBumpNotices emits one flash notice");
+    check (!seq.isSessionDupe ("M0UTD", "20m", "FT8", 143620), "bumped M0UTD is NOT marked worked and stays eligible");
+  }
+
+  // Scenario C: Needed new DXCC still beats caller; dupe caller is ignored; OFF matches alpha13
+  {
+    MultiQsoSequencer seq;
+    seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+    seq.setMaxQsos (1);
+    seq.setMaxQsos (2);
+    seq.setMode (SequencerMode::Hunt);
+
+    auto dx = makeDecode ("CQ P5DX PM29", -15, 900);
+    dx.neededDxcc = true;
+    auto caller = makeDecode ("K5PO DL8GG -12", -10, 777);
+    auto r = seq.processPeriod ({ dx, caller }, 1, 150000, "20m", "FT8");
+    check (r.qsoSlots[0].call == "P5DX", "needed DXCC still takes slot 0 ahead of caller");
+    check (r.qsoSlots[1].call == "DL8GG", "caller takes slot 1 after needed DXCC");
+
+    // Needed DXCC slot is never bumped by a caller even when unanswered
+    seq.noteMultiTransmission ("P5DX K5PO EM26", 1000);
+    seq.noteMultiTransmission ("DL8GG K5PO R-10", 1060);
+    auto r2 = seq.processPeriod ({ makeDecode ("K5PO F5CALL -05", -5, 1100) }, 1, 150030, "20m", "FT8");
+    check (r2.qsoSlots[0].call == "P5DX", "needed DXCC slot is never bumped by a caller");
+
+    // Checkbox OFF: alpha13 behavior (Hunt picks CQ, caller waits)
+    MultiQsoSequencer seqOff;
+    seqOff.setMyStation ("K5PO", "EM26", "NA", "United States");
+    seqOff.setMaxQsos (2);
+    seqOff.setMode (SequencerMode::Hunt);
+    auto cfgOff = PriorityConfig::defaults ();
+    cfgOff.prioritizeCallers = false;
+    seqOff.setPriorityConfig (cfgOff);
+    auto rOff = seqOff.processPeriod ({
+      makeDecode ("CQ VA3FDS FN04", -6, 1527),
+      makeDecode ("CQ DX M0UTD IO83", -4, 458),
+      makeDecode ("K5PO DL8GG -18", -12, 777),
+    }, 1, 160000, "20m", "FT8");
+    check (rOff.qsoSlots[0].call != "DL8GG" && rOff.qsoSlots[1].call != "DL8GG",
+           "with prioritizeCallers OFF, Hunt picks CQs like alpha13");
+  }
+}
+
 } // namespace
 
 int main ()
@@ -137,6 +231,7 @@ int main ()
   testItem1_DialMoveDebouncer ();
   testItem2_HeaderSlotCountSync ();
   testItem3_WrapUpMode ();
+  testItem4_PrioritizeCallers ();
   std::cout << "test_alpha14: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

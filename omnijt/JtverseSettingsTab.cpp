@@ -151,6 +151,13 @@ namespace omnijt
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
     m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
     prLay->addWidget (m_alwaysDxcc);
+    m_prioritizeCallers = new QCheckBox (tr ("Answer stations calling me (prioritize callers over unanswered slots)"), pr);
+    m_prioritizeCallers->setToolTip (tr (
+      "When on, a station calling you directly takes the next free slot ahead of queued picks, "
+      "or replaces a slot that has had at least one try with no reply (never a slot whose partner has replied). "
+      "It never outranks a needed new DXCC. Callers follow your normal dupe window (with the POTA exemption), "
+      "and WSJT-Z's worked-before filters still hide callers when Filtering is on."));
+    prLay->addWidget (m_prioritizeCallers);
 
     auto * hint = new QLabel (tr ("Rules are tried from top to bottom. Tick a rule to use it; drag a row or use Up/Down to change its order."), pr);
     hint->setWordWrap (true);
@@ -473,6 +480,7 @@ namespace omnijt
   {
     m_maxQsos->setCurrentIndex (qBound (1, v.maxQsos, 3) - 1);
     m_alwaysDxcc->setChecked (v.priority.alwaysPrioritizeNeededDxcc);
+    m_prioritizeCallers->setChecked (v.priority.prioritizeCallers);
     {
       int const di = m_dupeWindow->findData (sanitizeDupeWindowDays (v.dupeWindowDays));
       m_dupeWindow->setCurrentIndex (di >= 0 ? di : m_dupeWindow->findData (30));
@@ -528,6 +536,7 @@ namespace omnijt
     JtverseSettingsValues v;
     v.maxQsos = m_maxQsos->currentIndex () + 1;
     v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
+    v.priority.prioritizeCallers = m_prioritizeCallers->isChecked ();
     v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
     v.showRecent = m_showRecent->isChecked ();
     v.clearSpot = m_clearSpot->isChecked ();

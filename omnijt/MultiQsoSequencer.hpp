@@ -71,6 +71,7 @@ struct PriorityRuleEntry {
 
 struct PriorityConfig {
   bool alwaysPrioritizeNeededDxcc = true;
+  bool prioritizeCallers = true;
   std::vector<PriorityRuleEntry> rules;
 
   // Upper-case callsigns. Favorites feed the Favorites rule; blocklisted
@@ -231,6 +232,7 @@ struct PeriodResult {
   std::vector<std::string> bumpedCalls;
   std::string cqMessage;
   bool wrapUpDone = false;
+  std::vector<std::string> callerBumpNotices;
 };
 
 // Parse standard FT8/FT4 message text into DecodedInput fields (toCall,
@@ -488,6 +490,7 @@ private:
                  int txParity,
                  int64_t nowUtcSec);
   int findBumpableSlot () const;
+  int findUnansweredBumpableSlot () const;
 };
 
 } // namespace omnijt

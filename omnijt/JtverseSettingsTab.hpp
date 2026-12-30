@@ -86,6 +86,7 @@ namespace omnijt
     QCheckBox * m_clearSpot {nullptr};
     QSpinBox * m_recentCount {nullptr};
     QCheckBox * m_alwaysDxcc {nullptr};
+    QCheckBox * m_prioritizeCallers {nullptr};
     QListWidget * m_rules {nullptr};
     QPushButton * m_up {nullptr};
     QPushButton * m_down {nullptr};
