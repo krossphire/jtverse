@@ -11,6 +11,7 @@
 #include <QProcess>
 #include <QProgressBar>
 #include <QTimer>
+class QToolButton;
 #include <QDateTime>
 #include <QList>
 #include <QAudioDeviceInfo>
@@ -1246,12 +1247,17 @@ private:
   void applyAlpha4DisplaySettings ();
   void refreshAlpha4Next ();
   void jtverseAlert (int level, QString const& text);
-  bool jtverseManualPickLine (QString const& line, int preferredSlot);
+  bool jtverseManualPickLine (QString const& line, int preferredSlot, bool fromDoubleClick = false);
   void jtverseMarkDecodeLine (QString const& baseCall, QString const& tag);
   void jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedInput const& in);
   void jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
                             QString const& mode, QString const& rptSent, QString const& rptRcvd);
   bool jtverseDragFilter (QObject * object, QEvent * event);
+  bool m_jtverseDragReady {false};
+  QPointer<QWidget> m_a4DragViewport1;
+  QPointer<QWidget> m_a4DragViewport2;
+  QPointer<QTextEdit> m_a4DragBrowser1;
+  QPointer<QTextEdit> m_a4DragBrowser2;
   int64_t jtverseLastWorked (QString const& call);
   QString jtverseBandNow () const;
   omnijt::RecentList m_recent;
@@ -1291,6 +1297,17 @@ private:
   bool m_jtverseSkipLeftDisplay {false};
   bool m_jtverseSkipRightDisplay {false};
   QTimer m_jtverseLayoutTimer;
+  // alpha12: collapsible lower-right tab panel & QSY slot clearing
+  void jtverseEnsureTabToggleButton ();
+  void jtverseApplyTabCollapse ();
+  void jtverseCheckContextChange ();
+  void jtverseClearSlotsOnContextChange (QString const& reason);
+  QToolButton * m_jtverseTabsToggle {nullptr};
+  bool m_jtverseTabsCollapsed {true};
+  bool m_jtverseControlsWasHidden {false};
+  QString m_jtverseLastBand;
+  QString m_jtverseLastMode;
+  Frequency m_jtverseLastDialFreq {0};
 
   // alpha11 item 5: clear-spot TX placement.
   void jtverseNoteDecodeForClearSpot (DecodedText const& dt);

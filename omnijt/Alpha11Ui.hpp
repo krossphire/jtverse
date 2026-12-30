@@ -125,6 +125,31 @@ inline std::string finishingNote (int maxQsos, int effectiveMaxQsos, std::vector
   return "Finishing " + std::to_string (n) + (n == 1 ? " QSO\xE2\x80\xA6" : " QSOs\xE2\x80\xA6");
 }
 
+// ---------------------------------------------------------------- startup geometry/state guard
+
+// Qt's QWidget::saveGeometry() writes magic 0x01d9d0cb followed by major/minor version.
+inline bool isValidQtGeometry (unsigned char const * data, std::size_t len)
+{
+  if (!data || len < 20 || len > 4096) return false;
+  if (data[0] != 0x01 || data[1] != 0xd9 || data[2] != 0xd0 || data[3] != 0xcb) return false;
+  unsigned int const major = (static_cast<unsigned int> (data[4]) << 8) | static_cast<unsigned int> (data[5]);
+  return major >= 1 && major <= 4;
+}
+
+// Qt's QMainWindow::saveState() writes QDataStream magic 0x000000ff.
+inline bool isValidQtMainWindowState (unsigned char const * data, std::size_t len)
+{
+  if (!data || len < 16 || len > 65536) return false;
+  return data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x00 && data[3] == 0xff;
+}
+
+// Qt's QSplitter::saveState() writes QDataStream magic 0x000000ff.
+inline bool isValidQtSplitterState (unsigned char const * data, std::size_t len)
+{
+  if (!data || len < 12 || len > 4096) return false;
+  return data[0] == 0x00 && data[1] == 0x00 && data[2] == 0x00 && data[3] == 0xff;
+}
+
 } // namespace omnijt
 
 #endif

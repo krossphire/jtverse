@@ -130,6 +130,41 @@ void MainWindow::setupAlpha4 ()
         m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
       }
   });
+  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::logAndMoveOnRequested, this, [this] (int slot) {
+    int64_t const now = QDateTime::currentSecsSinceEpoch ();
+    QString const band = jtverseBandNow ();
+    omnijt::CompletedQso q;
+    omnijt::PeriodResult released;
+    if (m_multiQsoSequencer.logAndMoveOn (slot, now, band.toStdString (), m_mode.toStdString (), &q, &released))
+      {
+#if !OMNIJT_RX_ONLY
+        q.live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
+#else
+        q.live = false;
+#endif
+        q.dialFreqHz = static_cast<int64_t> (m_freqNominal);
+        if (q.live) m_multiQsoLogQueue.enqueue (q);
+        for (auto& rq : released.released)
+          {
+            rq.live = q.live;
+            rq.dialFreqHz = q.dialFreqHz;
+          }
+        jtverseAddReleased (released);
+        jtverseSyncMultiUi (true);
+        if (jtverseMultiOwns () && !m_multiQsoSequencer.hasMultiQsoWork ()
+            && !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ())
+          {
+            if (m_auto) auto_tx_mode (false);
+            if (m_transmitting || m_tx_when_ready) stopTx2 ();
+            m_pendingMultiStreamTxMsgs.clear ();
+            m_mqSession = false;
+          }
+        m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalLiveLogged);
+        m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+        refreshAlpha4Next ();
+        jtverseAlert (0, QStringLiteral ("Logged: %1").arg (QString::fromStdString (q.call)));
+      }
+  });
   connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::decodeDroppedOnSlot, this, [this] (int slot, QString const& line) {
     m_a4ArmPressMs = 0;
     jtverseManualPickLine (line, slot);
@@ -138,12 +173,17 @@ void MainWindow::setupAlpha4 ()
     if (!call.isEmpty ()) QDesktopServices::openUrl (QUrl (QStringLiteral ("https://www.qrz.com/db/") + call));
   });
 
+  m_a4DragBrowser1 = ui->decodedTextBrowser;
+  m_a4DragBrowser2 = ui->decodedTextBrowser2;
+  m_a4DragViewport1 = ui->decodedTextBrowser ? ui->decodedTextBrowser->viewport () : nullptr;
+  m_a4DragViewport2 = ui->decodedTextBrowser2 ? ui->decodedTextBrowser2->viewport () : nullptr;
   for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})
     {
-      if (!b) continue;
+      if (!b || !b->viewport ()) continue;
       b->viewport ()->installEventFilter (this);
       b->setAcceptDrops (false);
     }
+  m_jtverseDragReady = true;
   applyAlpha4DisplaySettings ();
 }
 
@@ -176,7 +216,7 @@ int64_t MainWindow::jtverseLastWorked (QString const& call)
   return std::max (a, b);
 }
 
-bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
+bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, bool fromDoubleClick)
 {
   if (m_multiQsoSequencer.maxQsos () <= 1) return false;
   if (m_mode != "FT8" && m_mode != "FT4") return false;
@@ -293,6 +333,11 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot)
           m_multiQsoSequencer.setOperatorManual (!autoOn);
           if (!autoOn) jtverseSyncMultiUi (true);
         }
+      // alpha12 item 2: honor QuickCall ("Double-click on call sets Tx enable") in multi-QSO mode.
+      if (fromDoubleClick && m_config.quick_call () && !m_auto)
+        {
+          auto_tx_mode (true);
+        }
     }
   if (m_multiQsoStrip)
     {
@@ -390,13 +435,22 @@ void MainWindow::jtverseNoteStockQso (QDateTime const& on, QString const& call, 
 // Drag a decode line from either decode window onto a slot card.
 bool MainWindow::jtverseDragFilter (QObject * object, QEvent * event)
 {
+  // alpha12 item 6: never touch ui->decodedTextBrowser* before setupAlpha4() has run
+  // (or during teardown). Using cached QPointers avoids calling viewport() in eventFilter.
+  if (!m_jtverseDragReady || !object) return false;
   QWidget * vp = nullptr;
   QTextEdit * browser = nullptr;
-  for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})
+  if (m_a4DragViewport1 && object == m_a4DragViewport1)
     {
-      if (b && object == b->viewport ()) { vp = b->viewport (); browser = b; }
+      vp = m_a4DragViewport1;
+      browser = m_a4DragBrowser1;
     }
-  if (!vp) return false;
+  else if (m_a4DragViewport2 && object == m_a4DragViewport2)
+    {
+      vp = m_a4DragViewport2;
+      browser = m_a4DragBrowser2;
+    }
+  if (!vp || !browser) return false;
   if (m_multiQsoSequencer.maxQsos () <= 1) return false;
 
   if (event->type () == QEvent::MouseButtonPress)

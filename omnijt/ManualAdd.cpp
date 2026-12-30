@@ -552,4 +552,69 @@ bool MultiQsoSequencer::togglePauseSlot (int index)
   return true;
 }
 
+bool MultiQsoSequencer::canLogAndMoveOn (QsoSlot const& s)
+{
+  if (s.isEmpty () || s.step == QsoStep::Logged || s.logged) return false;
+  if (s.rptSent.empty () || s.rptRcvd.empty ()) return false;
+  return s.step == QsoStep::RReport || s.step == QsoStep::RR73;
+}
+
+bool MultiQsoSequencer::logAndMoveOn (int index, int64_t nowUtcSec,
+                                      std::string const& band, std::string const& mode,
+                                      CompletedQso * outQso, PeriodResult * released)
+{
+  if (index < 0 || index >= static_cast<int> (slots_.size ())) return false;
+  auto& s = slots_[static_cast<size_t> (index)];
+  if (!canLogAndMoveOn (s)) return false;
+
+  CompletedQso q;
+  q.call = s.call;
+  q.grid = s.grid;
+  q.country = s.country;
+  q.rptSent = s.rptSent;
+  q.rptRcvd = s.rptRcvd;
+  q.band = band;
+  q.mode = mode;
+  q.distanceKm = s.distanceKm;
+  q.freqHz = s.freqHz;
+  q.timeOnUtcSec = s.timeOnUtcSec;
+  q.timeOffUtcSec = nowUtcSec;
+  q.newDxcc = s.neededDxcc;
+  q.newBand = s.neededDxccOnBand;
+  q.newCall = s.newCall;
+  q.live = s.transmitted;
+
+  sessionWorked_.note (s.call, band, mode, nowUtcSec);
+  if (outQso) *outQso = q;
+  if (released) released->released.push_back (q);
+
+  SequencerEventInfo ev;
+  ev.type = "complete";
+  ev.slot = index;
+  ev.call = s.call;
+  ev.reason = "Log and Move On";
+  ev.retries = s.tries;
+  ev.txParity = s.txParity;
+  emitEvent (ev);
+
+  s = QsoSlot {};
+  s.index = index;
+  pruneExtraSlots ();
+  int const pref = index < static_cast<int> (slots_.size ()) ? index : -1;
+  backfill (nowUtcSec, pref);
+  return true;
+}
+
+void MultiQsoSequencer::clearActiveForQsy ()
+{
+  slots_.assign (static_cast<size_t> (maxQsos_), QsoSlot {});
+  for (int i = 0; i < maxQsos_; ++i) slots_[static_cast<size_t> (i)].index = i;
+  hasNext_ = false;
+  moreNext_.clear ();
+  waitingCallers_.clear ();
+  heldLogged_.clear ();
+  lastSnr_.clear ();
+  clearSingle ();
+}
+
 } // namespace omnijt

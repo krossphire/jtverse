@@ -668,9 +668,15 @@ void MultiQsoSlotStrip::showCardMenu (int slot, QPoint const& globalPos)
   QMenu menu (this);
   QAction * pause = menu.addAction (cards_[slot].frame->property ("paused").toBool () ? tr ("Resume this QSO") : tr ("Pause this QSO"));
   QAction * drop = menu.addAction (tr ("Drop this QSO"));
+  QAction * logMove = menu.addAction (tr ("Log and Move On"));
+  bool const canLog = hasSlots_
+    && static_cast<size_t> (slot) < lastSlots_.size ()
+    && MultiQsoSequencer::canLogAndMoveOn (lastSlots_[static_cast<size_t> (slot)]);
+  logMove->setEnabled (canLog);
   QAction * chosen = menu.exec (globalPos);
   if (chosen == drop) Q_EMIT dropSlotRequested (slot);
   else if (chosen == pause) Q_EMIT pauseSlotRequested (slot);
+  else if (chosen == logMove && canLog) Q_EMIT logAndMoveOnRequested (slot);
 }
 
 bool MultiQsoSlotStrip::eventFilter (QObject * watched, QEvent * event)

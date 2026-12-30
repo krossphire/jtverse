@@ -1,4 +1,5 @@
 #include "Configuration.hpp"
+#include "omnijt/Alpha11Ui.hpp"
 
 //
 // Read me!
@@ -1929,7 +1930,12 @@ void Configuration::impl::read_settings ()
   //  LOG_INFO(QString{"  %1 = %2"}.arg(item).arg(settings_->value(item).toString()));
   //}
 
-  restoreGeometry (settings_->value ("window/geometry").toByteArray ());
+  {
+    QByteArray const g = settings_->value ("window/geometry").toByteArray ();
+    if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()),
+                                   static_cast<std::size_t> (g.size ())))
+      restoreGeometry (g);
+  }
 
   my_callsign_ = settings_->value ("MyCall", QString {}).toString ();
   my_grid_ = settings_->value ("MyGrid", QString {}).toString ();

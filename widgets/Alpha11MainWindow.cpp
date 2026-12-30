@@ -274,12 +274,61 @@ void MainWindow::jtverseEndMultiTx ()
 #include <QLayout>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QToolButton>
+#include <QSettings>
+#include "SettingsGroup.hpp"
+#include <cstdlib>
 
 bool MainWindow::jtverseCompactLayoutWanted () const
 {
   return m_multiQsoSequencer.effectiveMaxQsos () > 1
     && (m_mode == "FT8" || m_mode == "FT4")
     && m_specOp == SpecOp::NONE;
+}
+
+void MainWindow::jtverseEnsureTabToggleButton ()
+{
+  if (m_jtverseTabsToggle || !ui || !ui->L_Right_Controls_Middle) return;
+  m_jtverseTabsToggle = new QToolButton (this);
+  m_jtverseTabsToggle->setObjectName (QStringLiteral ("jtverseTabsToggle"));
+  m_jtverseTabsToggle->setAutoRaise (true);
+  m_jtverseTabsToggle->setToolTip (tr ("Show or hide the lower-right tab panel"));
+  m_jtverseTabsToggle->setFixedHeight (20);
+  connect (m_jtverseTabsToggle, &QToolButton::clicked, this, [this] () {
+    m_jtverseTabsCollapsed = !m_jtverseTabsCollapsed;
+    if (m_settings)
+      {
+        SettingsGroup g {m_settings, "Common"};
+        m_settings->setValue (QStringLiteral ("MultiQSO/TabsCollapsed"), m_jtverseTabsCollapsed);
+      }
+    jtverseApplyTabCollapse ();
+  });
+  ui->L_Right_Controls_Middle->addWidget (m_jtverseTabsToggle);
+  m_jtverseTabsToggle->hide ();
+}
+
+void MainWindow::jtverseApplyTabCollapse ()
+{
+  if (!ui || !ui->controls_stack_widget) return;
+  if (m_jtverseCompactLayout)
+    {
+      jtverseEnsureTabToggleButton ();
+      if (m_jtverseTabsToggle)
+        {
+          m_jtverseTabsToggle->setText (m_jtverseTabsCollapsed ? QStringLiteral ("▸") : QStringLiteral ("▾"));
+          m_jtverseTabsToggle->setToolTip (m_jtverseTabsCollapsed
+            ? tr ("Expand lower-right tab panel")
+            : tr ("Collapse lower-right tab panel"));
+          m_jtverseTabsToggle->show ();
+        }
+      ui->controls_stack_widget->setVisible (!m_jtverseTabsCollapsed);
+    }
+  else
+    {
+      if (m_jtverseTabsToggle) m_jtverseTabsToggle->hide ();
+      if (!m_jtverseControlsWasHidden) ui->controls_stack_widget->show ();
+    }
+  if (ui->centralWidget && ui->centralWidget->layout ()) ui->centralWidget->layout ()->activate ();
 }
 
 void MainWindow::jtverseUpdateCompactLayout ()
@@ -295,6 +344,7 @@ void MainWindow::jtverseUpdateCompactLayout ()
   if (want)
     {
       m_jtverseStockSplitter = ui->decodes_splitter->saveState ();
+      m_jtverseControlsWasHidden = ui->controls_stack_widget ? ui->controls_stack_widget->isHidden () : false;
       m_jtverseHiddenWidgets.clear ();
       QList<QWidget *> targets;
       // Stock Tx1-Tx6 message block: every child of the first tab page.
@@ -309,6 +359,7 @@ void MainWindow::jtverseUpdateCompactLayout ()
           w->hide ();
         }
       m_jtverseCompactLayout = true;
+      jtverseApplyTabCollapse ();
     }
   else
     {
@@ -318,10 +369,85 @@ void MainWindow::jtverseUpdateCompactLayout ()
         }
       m_jtverseHiddenWidgets.clear ();
       m_jtverseCompactLayout = false;
-      if (!m_jtverseStockSplitter.isEmpty ()) ui->decodes_splitter->restoreState (m_jtverseStockSplitter);
+      jtverseApplyTabCollapse ();
+      if (!m_jtverseStockSplitter.isEmpty ()
+          && omnijt::isValidQtSplitterState (
+               reinterpret_cast<unsigned char const *> (m_jtverseStockSplitter.constData ()),
+               static_cast<std::size_t> (m_jtverseStockSplitter.size ())))
+        {
+          ui->decodes_splitter->restoreState (m_jtverseStockSplitter);
+        }
     }
   if (ui->centralWidget && ui->centralWidget->layout ()) ui->centralWidget->layout ()->activate ();
   jtverseUpdateFinishingNote ();
+}
+
+// ---------------------------------------------------------------------------
+// alpha12 item 3: clear slots immediately on band, mode, or dial-frequency change.
+
+void MainWindow::jtverseCheckContextChange ()
+{
+  QString const band = jtverseBandNow ();
+  QString const mode = m_mode;
+  Frequency const dial = m_freqNominal;
+
+  if (m_jtverseLastMode.isEmpty () && m_jtverseLastDialFreq == 0)
+    {
+      m_jtverseLastBand = band;
+      m_jtverseLastMode = mode;
+      m_jtverseLastDialFreq = dial;
+      return;
+    }
+
+  QString reason;
+  if (!mode.isEmpty () && mode != m_jtverseLastMode)
+    reason = QStringLiteral ("mode %1").arg (mode);
+  else if (!band.isEmpty () && !m_jtverseLastBand.isEmpty () && band != m_jtverseLastBand)
+    reason = QStringLiteral ("band %1").arg (band);
+  else if (dial != 0 && m_jtverseLastDialFreq != 0
+           && std::llabs (static_cast<long long> (dial) - static_cast<long long> (m_jtverseLastDialFreq)) >= 100)
+    reason = QStringLiteral ("dial QSY");
+
+  m_jtverseLastBand = band;
+  m_jtverseLastMode = mode;
+  if (dial != 0) m_jtverseLastDialFreq = dial;
+
+  if (!reason.isEmpty ())
+    {
+      jtverseClearSlotsOnContextChange (reason);
+    }
+}
+
+void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason)
+{
+  bool const hadWork = m_multiQsoSequencer.hasMultiQsoWork ()
+    || m_multiQsoSequencer.hasActiveSlots ()
+    || !m_pendingMultiStreamTxMsgs.empty ()
+    || m_mqSession
+    || m_mqTx.active;
+  if (!hadWork) return;
+
+  jtverseEndMultiTx ();
+  m_useMultiStreamSentinelThisPeriod = false;
+  m_pendingMultiStreamTxMsgs.clear ();
+  m_mqPendingSlots.clear ();
+  m_pendingMultiQsoDecodes.clear ();
+  m_multiQsoSequencer.clearActiveForQsy ();
+  m_mqSession = false;
+  m_mqFirstPassMs = 0;
+  m_jtverseDecodeDeduper.reset ();
+
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setSlotCount (m_multiQsoSequencer.maxQsos ());
+      m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+      refreshAlpha4Next ();
+      m_multiQsoStrip->setTxReadout (0, 0.0, -120.0, false);
+      m_multiQsoStrip->setMultiTxIndicator (0);
+    }
+  jtverseUpdateTxMarkers ();
+  jtverseUpdateCompactLayout ();
+  jtverseAlert (0, QStringLiteral ("Slots cleared (%1)").arg (reason));
 }
 
 void MainWindow::jtverseUpdateFinishingNote ()

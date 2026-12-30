@@ -889,6 +889,33 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
     }
   else promoteNext (nowUtcSec, &result);
 
+  // alpha12 item 7: on a late decode pass of the same period, if a station in an
+  // active slot (not yet transmitted to) decoded with a better SNR, update its
+  // sent report so our TX report matches the dedupe-kept SNR shown on screen.
+  if (lateDecode_)
+    {
+      for (auto const& d : decodes)
+        {
+          std::string const from = stripBrackets (d.fromCall);
+          if (from.empty ()) continue;
+          for (int i = 0; i < slotCount; ++i)
+            {
+              auto& s = slots_[static_cast<size_t> (i)];
+              if (s.isEmpty () || s.step == QsoStep::Logged || s.logged || s.transmitted) continue;
+              if (normalizeCall (s.call) != from) continue;
+              if (d.snr > s.snr)
+                {
+                  s.snr = d.snr;
+                  s.rptSent = formatSnrReport (d.snr);
+                  if (s.step == QsoStep::Report)
+                    s.nextTxMessage = s.call + " " + myCall_ + " " + s.rptSent;
+                  else if (s.step == QsoStep::RReport)
+                    s.nextTxMessage = s.call + " " + myCall_ + " R" + s.rptSent;
+                }
+            }
+        }
+    }
+
   // Step 1: Advance existing active slots from decodes directed to myCall.
   std::vector<bool> slotAdvanced (static_cast<size_t> (slotCount), false);
 
@@ -932,14 +959,14 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               s.step = QsoStep::Logged;
               s.nextTxMessage = s.call + " " + myCall_ + " 73";
               slotAdvanced[static_cast<size_t> (i)] = true;
-              completedNow = true;
+              completedNow = !s.logged;
             }
           else if (d.kind == MessageKind::SeventyThree && (s.step == QsoStep::RR73 || s.step == QsoStep::RReport))
             {
               s.step = QsoStep::Logged;
               s.nextTxMessage.clear ();
               slotAdvanced[static_cast<size_t> (i)] = true;
-              completedNow = true;
+              completedNow = !s.logged;
             }
 
           if (singleBridge_ && completedNow)
@@ -949,6 +976,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
             }
           if (completedNow)
             {
+              s.logged = true;
               CompletedQso q;
               q.call = s.call;
               q.grid = s.grid;
@@ -979,6 +1007,49 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               emitEvent (ev);
             }
           break;
+        }
+    }
+
+  // alpha12 item 4: stock-style logging point. Once we received R+report and
+  // transmitted RR73 (s.rr73Sent), the QSO is complete and logged immediately
+  // without waiting for the partner's final 73. The slot stays in QsoStep::RR73
+  // to send courtesy RR73 repeats up to maxTries_ if the partner didn't copy.
+  if (!singleBridge_)
+    {
+      for (int i = 0; i < slotCount; ++i)
+        {
+          auto& s = slots_[static_cast<size_t> (i)];
+          if (s.isEmpty () || s.step != QsoStep::RR73 || !s.rr73Sent || s.logged) continue;
+          s.logged = true;
+          s.timeOffUtcSec = nowUtcSec;
+          CompletedQso q;
+          q.call = s.call;
+          q.grid = s.grid;
+          q.country = s.country;
+          q.rptSent = s.rptSent;
+          q.rptRcvd = s.rptRcvd;
+          q.band = band;
+          q.mode = mode;
+          q.distanceKm = s.distanceKm;
+          q.freqHz = s.freqHz;
+          q.timeOnUtcSec = s.timeOnUtcSec;
+          q.timeOffUtcSec = nowUtcSec;
+          q.newDxcc = s.neededDxcc;
+          q.newBand = s.neededDxccOnBand;
+          q.newCall = s.newCall;
+          q.live = s.transmitted;
+          result.completed.push_back (q);
+          sessionWorked_.note (s.call, band, mode, nowUtcSec);
+          heldLogged_.push_back (q);
+          SequencerEventInfo ev;
+          ev.type = "complete";
+          ev.slot = i;
+          ev.call = s.call;
+          ev.reason = "QSO completed (RR73 sent)";
+          ev.message = s.nextTxMessage;
+          ev.retries = s.tries;
+          ev.txParity = s.txParity;
+          emitEvent (ev);
         }
     }
 
@@ -1029,17 +1100,31 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
         }
       if (s.tries >= maxTries_)
         {
-          result.droppedCalls.push_back (s.call);
-          {
-            SequencerEventInfo ev;
-            ev.type = "abandon";
-            ev.slot = i;
-            ev.call = s.call;
-            ev.reason = "no reply after " + std::to_string (maxTries_) + " tries";
-            ev.retries = s.tries;
-            ev.txParity = s.txParity;
-            emitEvent (ev);
-          }
+          if (s.logged)
+            {
+              // Already logged when RR73 went out; courtesy repeats are done.
+              for (auto it = heldLogged_.begin (); it != heldLogged_.end (); ++it)
+                {
+                  if (normalizeCall (it->call) == normalizeCall (s.call))
+                    {
+                      result.released.push_back (*it);
+                      heldLogged_.erase (it);
+                      break;
+                    }
+                }
+            }
+          else
+            {
+              result.droppedCalls.push_back (s.call);
+              SequencerEventInfo ev;
+              ev.type = "abandon";
+              ev.slot = i;
+              ev.call = s.call;
+              ev.reason = "no reply after " + std::to_string (maxTries_) + " tries";
+              ev.retries = s.tries;
+              ev.txParity = s.txParity;
+              emitEvent (ev);
+            }
           int idx = s.index;
           s = QsoSlot {};
           s.index = idx;
@@ -1322,6 +1407,11 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
         {
           s.transmitted = true;
           s.txPendingReply = true;
+          if (s.step == QsoStep::RR73
+              && (d.kind == MessageKind::RR73 || d.kind == MessageKind::RRR || d.kind == MessageKind::SeventyThree))
+            {
+              s.rr73Sent = true;
+            }
           break;
         }
     }

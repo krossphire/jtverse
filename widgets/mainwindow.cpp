@@ -338,7 +338,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   m_multi_settings {multi_settings},
   m_configurations_button {0},
   m_settings {multi_settings->settings ()},
-  ui(new Ui::MainWindow),
+  ui(new Ui::MainWindow {}),
   m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this},
   m_logBook {&m_config},
   m_WSPR_band_hopping {m_settings, &m_config, this},
@@ -1581,6 +1581,7 @@ void MainWindow::on_the_minute ()
 //--------------------------------------------------- MainWindow destructor
 MainWindow::~MainWindow()
 {
+  m_jtverseDragReady = false;
   if(m_astroWidget) m_astroWidget.reset ();
   auto fname {QDir::toNativeSeparators(m_config.writeable_data_dir ().absoluteFilePath ("wsjtx_wisdom.dat"))};
   fftwf_export_wisdom_to_filename (fname.toLocal8Bit ());
@@ -1813,6 +1814,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
   m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
   m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
+  m_settings->setValue ("MultiQSO/TabsCollapsed", m_jtverseTabsCollapsed);
   m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
   m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
@@ -1837,10 +1839,15 @@ void MainWindow::readSettings()
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
   m_settings->beginGroup("MainWindow");
+  QByteArray const fallbackGeom = saveGeometry ();
+  auto validGeom = [&fallbackGeom] (QByteArray const& g) -> QByteArray {
+    return omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()),
+                                      static_cast<std::size_t> (g.size ())) ? g : fallbackGeom;
+  };
   std::array<QByteArray, 3> the_geometries;
-  the_geometries[0] = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
-  the_geometries[1] = m_settings->value ("SWLModeGeometry", saveGeometry ()).toByteArray ();
-  the_geometries[2] = m_settings->value ("geometryNoControls", saveGeometry ()).toByteArray ();
+  the_geometries[0] = validGeom (m_settings->value ("geometry", fallbackGeom).toByteArray ());
+  the_geometries[1] = validGeom (m_settings->value ("SWLModeGeometry", fallbackGeom).toByteArray ());
+  the_geometries[2] = validGeom (m_settings->value ("geometryNoControls", fallbackGeom).toByteArray ());
   auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
   auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
   ui->actionSWL_Mode->setChecked (SWL_mode);
@@ -1848,7 +1855,12 @@ void MainWindow::readSettings()
   auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
   change_layout (current_view_mode);
   geometries (current_view_mode, the_geometries);
-  restoreState (m_settings->value ("state", saveState ()).toByteArray ());
+  QByteArray const savedState = m_settings->value ("state", saveState ()).toByteArray ();
+  if (omnijt::isValidQtMainWindowState (reinterpret_cast<unsigned char const *> (savedState.constData ()),
+                                        static_cast<std::size_t> (savedState.size ())))
+    {
+      restoreState (savedState);
+    }
   ui->dxCallEntry->setText (m_settings->value ("DXcall", QString {}).toString ());
   ui->dxGridEntry->setText (m_settings->value ("DXgrid", QString {}).toString ());
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();
@@ -2077,6 +2089,7 @@ void MainWindow::readSettings()
     m_multiQsoSequencer.setDupeWindowDays (m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
     m_showRecent = m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
     m_clearSpotEnabled = m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
+    m_jtverseTabsCollapsed = m_settings->value ("MultiQSO/TabsCollapsed", true).toBool ();
     m_recentCount = qBound (3, m_settings->value ("MultiQSO/RecentCount", 6).toInt (), 6);
     applyAlpha4DisplaySettings ();
     {
@@ -8080,7 +8093,7 @@ void MainWindow::doubleClickOnCall(Qt::KeyboardModifiers modifiers)
     {
       QTextCursor c4 = m_decodedText2 ? ui->decodedTextBrowser->textCursor () : ui->decodedTextBrowser2->textCursor ();
       m_a4ArmPressMs = 0;   // this press became a double-click
-      if (jtverseManualPickLine (c4.block ().text (), -1)) return;
+      if (jtverseManualPickLine (c4.block ().text (), -1, true)) return;
     }
   else
     {
@@ -16870,7 +16883,10 @@ void MainWindow::setupMultiQsoUi ()
   replayPendingLiveLogFile ();
   // alpha11: keep the compact layout, finishing note and drain state in sync.
   m_jtverseLayoutTimer.setInterval (400);
-  connect (&m_jtverseLayoutTimer, &QTimer::timeout, this, [this] () { jtverseUpdateCompactLayout (); });
+  connect (&m_jtverseLayoutTimer, &QTimer::timeout, this, [this] () {
+    jtverseCheckContextChange ();
+    jtverseUpdateCompactLayout ();
+  });
   m_jtverseLayoutTimer.start ();
   jtverseUpdateCompactLayout ();
   // Startup restores Tx Freq; only later changes count as the user's choice.
@@ -17062,6 +17078,7 @@ void MainWindow::collectMultiQsoDecode (DecodedText const& dt, bool isFiltered)
 
 void MainWindow::runMultiQsoPeriod ()
 {
+  jtverseCheckContextChange ();
   // alpha10 review (G4): after lowering to 1, keep running the multi-QSO path
   // while slots above the new limit are still draining.
   if (!m_multiQsoSequencer.multiQsoPathActive ())
@@ -17643,6 +17660,7 @@ void MainWindow::notifyTxBlockedByGate (omnijt::TxGateDecision decision)
 
 bool MainWindow::prepareMultiStreamTxWaveform ()
 {
+  jtverseCheckContextChange ();
   qint64 const nowSec = QDateTime::currentSecsSinceEpoch ();
   qint64 const periodSec = (m_mode == "FT4") ? 7 : 15;
   qint64 const bucket = nowSec / std::max<qint64> (1, periodSec);

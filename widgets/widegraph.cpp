@@ -1,4 +1,5 @@
 #include "widegraph.h"
+#include "omnijt/Alpha11Ui.hpp"
 
 #include <algorithm>
 #include <QApplication>
@@ -47,7 +48,12 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   {
     //Restore user's settings
     SettingsGroup g {m_settings, "WideGraph"};
-    restoreGeometry (m_settings->value ("geometry", saveGeometry ()).toByteArray ());
+    {
+      QByteArray const g = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
+      if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()),
+                                     static_cast<std::size_t> (g.size ())))
+        restoreGeometry (g);
+    }
     ui->widePlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
     ui->widePlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
     ui->widePlot->setPlot2dGain(m_settings->value("Plot2dGain", 0).toInt());

@@ -73,6 +73,7 @@ public:
 Q_SIGNALS:
   void dropSlotRequested (int slot);
   void pauseSlotRequested (int slot);
+  void logAndMoveOnRequested (int slot);
   void decodeDroppedOnSlot (int slot, QString const& decodeLine);
   void recentChipActivated (QString const& call);
   void twoToneRequested (bool start);
