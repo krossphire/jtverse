@@ -733,6 +733,38 @@ void MainWindow::jtverseAddReleased (omnijt::PeriodResult const& res)
   if (!res.released.empty () && m_multiQsoStrip) m_multiQsoStrip->setRecent (m_recent);
 }
 
+void MainWindow::jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> completed)
+{
+  int const maxQsos = m_multiQsoSequencer.effectiveMaxQsos ();
+  for (auto q : completed)
+    {
+#if !OMNIJT_RX_ONLY
+      q.live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
+#else
+      q.live = false;
+#endif
+      if (q.dialFreqHz <= 0) q.dialFreqHz = static_cast<int64_t> (m_freqNominal);
+      m_multiQsoSequencer.markReleasedOrigin (q.call, q.live, q.dialFreqHz);
+      if (q.live) m_multiQsoLogQueue.enqueue (q);
+      omnijt::Diag::instance ().recordQsoOutcome (maxQsos, true, 4);
+    }
+  if (m_multiQsoStrip)
+    {
+      m_multiQsoStrip->setLogQueuePending (static_cast<int> (m_multiQsoLogQueue.pending ()), m_totalLiveLogged);
+    }
+}
+
+void MainWindow::jtverseFlushRr73SentLogs ()
+{
+  auto completed = m_multiQsoSequencer.flushCompletedRr73Sent (
+    QDateTime::currentSecsSinceEpoch (),
+    jtverseBandNow ().toStdString (),
+    m_mode.toStdString ());
+  if (completed.empty ()) return;
+  jtverseEnqueueCompleted (std::move (completed));
+  if (m_multiQsoStrip) m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
+}
+
 void MainWindow::jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q)
 {
   // Use the stock logger so the contact reaches wsjtx.log, wsjtx_log.adi and

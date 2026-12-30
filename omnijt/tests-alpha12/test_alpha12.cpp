@@ -64,7 +64,8 @@ static void testItem3_QsyClearsSlots ()
   check (seq.hasNext (), "item3: Next queue populated before QSY");
 
   // QSY: clear all active slots and queues without logging unfinished QSOs.
-  seq.clearActiveForQsy ();
+  auto qsyDone = seq.clearActiveForQsy (10018, "40m", "FT8");
+  check (qsyDone.empty (), "item3: unfinished QSOs are not logged on QSY");
   check (!seq.hasActiveSlots (), "item3: no active slots after QSY");
   check (!seq.hasNext (), "item3: Next queue empty after QSY");
   check (seq.heldLoggedQsos ().empty (), "item3: heldLogged empty after QSY");
@@ -176,7 +177,9 @@ static void testItem5_LogAndMoveOn ()
   seq.noteMultiTransmission ("W5STUCK K5PO EM26");
   seq.processPeriod ({makeDecode ("K5PO W5STUCK -12", -10, 1200, 0)}, 0, 40030, "40m", "FT8");
   check (seq.qsoSlots ()[0].step == QsoStep::RReport, "item5: slot at RReport");
-  check (MultiQsoSequencer::canLogAndMoveOn (seq.qsoSlots ()[0]), "item5: enabled at RReport (both reports present)");
+  check (!MultiQsoSequencer::canLogAndMoveOn (seq.qsoSlots ()[0]), "item5: disabled until R+report is transmitted");
+  seq.noteMultiTransmission ("W5STUCK K5PO R-10");
+  check (MultiQsoSequencer::canLogAndMoveOn (seq.qsoSlots ()[0]), "item5: enabled at RReport after R+report is sent");
 
   // Queue a Next station so we can verify backfill on Log and Move On.
   seq.manualAdd (makeDecode ("CQ W6NEXT CM87", -4, 1500, 0), 0, 40031, "40m", "FT8");
@@ -240,6 +243,64 @@ static void testItem7_LatePassSnrSync_Kb3z ()
   seq.noteMultiTransmission ("KB3Z K5PO +00");
   auto pAfterTx = seq.processLateDecode ({makeDecode ("K5PO KB3Z FM19", 5, 1300, 0)}, 0, 50004, "40m", "FT8");
   check (pAfterTx.qsoSlots[0].rptSent == "+00", "item7: rptSent frozen after TX");
+
+  // A late decode of the same station that is not addressed to us must not rewrite the report.
+  MultiQsoSequencer seq2 (2);
+  seq2.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq2.setMode (SequencerMode::Run);
+  seq2.processPeriod ({makeDecode ("K5PO KB3Z FM19", -1, 1300, 0)}, 0, 51000, "40m", "FT8");
+  auto pOther = seq2.processLateDecode ({makeDecode ("W1AW KB3Z FM19", 6, 1300, 0)}, 0, 51002, "40m", "FT8");
+  check (pOther.qsoSlots[0].rptSent == "-01", "item7: late decode not addressed to us does not change rptSent");
+}
+
+static void testReview_ImmediateRr73LogAndQsy ()
+{
+  MultiQsoSequencer seq (2);
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMode (SequencerMode::Run);
+
+  seq.processPeriod ({makeDecode ("K5PO KN4VTX EM60", -9, 1000, 0)}, 0, 20000, "80m", "FT8");
+  seq.noteMultiTransmission ("KN4VTX K5PO -09");
+  seq.processPeriod ({makeDecode ("K5PO KN4VTX R-16", -12, 1000, 0)}, 0, 20030, "80m", "FT8");
+  seq.noteMultiTransmission ("KN4VTX K5PO RR73");
+
+  auto flushed = seq.flushCompletedRr73Sent (20045, "80m", "FT8");
+  check (flushed.size () == 1 && flushed[0].call == "KN4VTX" && flushed[0].live, "review: RR73 TX logs immediately");
+  check (seq.sessionLastWorked ("KN4VTX", "80m", "FT8") == 20045, "review: immediate log marks session worked");
+  check (seq.flushCompletedRr73Sent (20046, "80m", "FT8").empty (), "review: second flush does not double-log");
+
+  auto p2 = seq.processPeriod ({makeDecode ("K5PO KN4VTX R-16", -13, 1000, 0)}, 0, 20060, "80m", "FT8");
+  check (p2.completed.empty (), "review: next period does not double-log after immediate flush");
+  check (p2.qsoSlots[0].logged, "review: courtesy RR73 slot stays logged");
+
+  MultiQsoSequencer seqQsy (2);
+  seqQsy.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seqQsy.setMode (SequencerMode::Run);
+  seqQsy.processPeriod ({makeDecode ("K5PO AA1BB FN42", -5, 1100, 0)}, 0, 30000, "20m", "FT8");
+  seqQsy.noteMultiTransmission ("AA1BB K5PO -05");
+  seqQsy.processPeriod ({makeDecode ("K5PO AA1BB R-07", -6, 1100, 0)}, 0, 30030, "20m", "FT8");
+  seqQsy.noteMultiTransmission ("AA1BB K5PO RR73");
+  auto qsyDone = seqQsy.clearActiveForQsy (30045, "20m", "FT8");
+  check (qsyDone.size () == 1 && qsyDone[0].call == "AA1BB", "review: QSY logs RR73-sent QSO instead of dropping it");
+  check (seqQsy.sessionLastWorked ("AA1BB", "20m", "FT8") == 30045, "review: QSY-logged station stays a session dupe");
+  check (!seqQsy.hasActiveSlots (), "review: QSY still clears slots after logging completed QSO");
+}
+
+static void testReview_DropLoggedCourtesySlot ()
+{
+  MultiQsoSequencer seq (2);
+  seq.setMyStation ("K5PO", "EM26", "NA", "United States");
+  seq.setMode (SequencerMode::Run);
+  seq.processPeriod ({makeDecode ("K5PO KN4VTX EM60", -9, 1000, 0)}, 0, 20000, "80m", "FT8");
+  seq.noteMultiTransmission ("KN4VTX K5PO -09");
+  seq.processPeriod ({makeDecode ("K5PO KN4VTX R-16", -12, 1000, 0)}, 0, 20030, "80m", "FT8");
+  seq.noteMultiTransmission ("KN4VTX K5PO RR73");
+  seq.flushCompletedRr73Sent (20045, "80m", "FT8");
+  check (!seq.heldLoggedQsos ().empty (), "review: logged courtesy QSO is held for Recent");
+  PeriodResult rel;
+  check (seq.dropAndBackfill (0, 20050, &rel), "review: drop courtesy slot");
+  check (rel.released.size () == 1 && rel.released[0].call == "KN4VTX", "review: drop releases held logged QSO to Recent");
+  check (seq.heldLoggedQsos ().empty (), "review: heldLogged cleared after drop");
 }
 
 int main ()
@@ -250,6 +311,8 @@ int main ()
   testItem5_LogAndMoveOn ();
   testItem6_GeometryStateValidators ();
   testItem7_LatePassSnrSync_Kb3z ();
+  testReview_ImmediateRr73LogAndQsy ();
+  testReview_DropLoggedCourtesySlot ();
   std::printf ("alpha12 tests: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

@@ -298,7 +298,7 @@ void MainWindow::jtverseEnsureTabToggleButton ()
     m_jtverseTabsCollapsed = !m_jtverseTabsCollapsed;
     if (m_settings)
       {
-        SettingsGroup g {m_settings, "Common"};
+        SettingsGroup g {m_settings, "MainWindow"};
         m_settings->setValue (QStringLiteral ("MultiQSO/TabsCollapsed"), m_jtverseTabsCollapsed);
       }
     jtverseApplyTabCollapse ();
@@ -337,6 +337,7 @@ void MainWindow::jtverseUpdateCompactLayout ()
   bool const want = jtverseCompactLayoutWanted ();
   if (want == m_jtverseCompactLayout)
     {
+      if (m_jtverseCompactLayout) jtverseApplyTabCollapse ();
       jtverseUpdateFinishingNote ();
       return;
     }
@@ -408,17 +409,22 @@ void MainWindow::jtverseCheckContextChange ()
            && std::llabs (static_cast<long long> (dial) - static_cast<long long> (m_jtverseLastDialFreq)) >= 100)
     reason = QStringLiteral ("dial QSY");
 
+  QString const prevBand = m_jtverseLastBand;
+  QString const prevMode = m_jtverseLastMode;
+  Frequency const prevDial = m_jtverseLastDialFreq;
+
   m_jtverseLastBand = band;
   m_jtverseLastMode = mode;
   if (dial != 0) m_jtverseLastDialFreq = dial;
 
   if (!reason.isEmpty ())
     {
-      jtverseClearSlotsOnContextChange (reason);
+      jtverseClearSlotsOnContextChange (reason, prevBand, prevMode, prevDial);
     }
 }
 
-void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason)
+void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason, QString const& prevBand,
+                                                   QString const& prevMode, Frequency prevDial)
 {
   bool const hadWork = m_multiQsoSequencer.hasMultiQsoWork ()
     || m_multiQsoSequencer.hasActiveSlots ()
@@ -427,12 +433,21 @@ void MainWindow::jtverseClearSlotsOnContextChange (QString const& reason)
     || m_mqTx.active;
   if (!hadWork) return;
 
-  jtverseEndMultiTx ();
+  if (m_transmitting || m_tx_when_ready) stopTx2 ();
+  else jtverseEndMultiTx ();
   m_useMultiStreamSentinelThisPeriod = false;
   m_pendingMultiStreamTxMsgs.clear ();
   m_mqPendingSlots.clear ();
   m_pendingMultiQsoDecodes.clear ();
-  m_multiQsoSequencer.clearActiveForQsy ();
+  auto completedOnQsy = m_multiQsoSequencer.clearActiveForQsy (
+    QDateTime::currentSecsSinceEpoch (),
+    prevBand.toStdString (),
+    prevMode.toStdString ());
+  for (auto& q : completedOnQsy)
+    {
+      if (prevDial > 0) q.dialFreqHz = static_cast<int64_t> (prevDial);
+    }
+  jtverseEnqueueCompleted (completedOnQsy);
   m_mqSession = false;
   m_mqFirstPassMs = 0;
   m_jtverseDecodeDeduper.reset ();
