@@ -173,6 +173,7 @@ struct QsoSlot {
   bool transmitted = false; // at least one on-air transmission for this slot
   bool txPendingReply = false; // G2: transmitted since last own-cycle retry check
   bool fresh = false;       // promoted between decode periods; don't count a retry yet
+  bool reportSent = false;  // we actually transmitted report or R+report to this station
   bool rr73Sent = false;    // alpha12: we transmitted RR73/RRR/73 to this station
   bool rReportSent = false; // alpha12: we transmitted R+report to this station
   bool logged = false;      // alpha12: already logged (slot may stay for courtesy RR73)

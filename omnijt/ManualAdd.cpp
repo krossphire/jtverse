@@ -556,9 +556,9 @@ bool MultiQsoSequencer::canLogAndMoveOn (QsoSlot const& s)
 {
   if (s.isEmpty () || s.step == QsoStep::Logged || s.logged) return false;
   if (s.rptSent.empty () || s.rptRcvd.empty ()) return false;
-  // Both reports are exchanged once we have received theirs and, in Hunt, once
-  // our R+report has actually gone out. At RR73 we already sent our report.
-  if (s.step == QsoStep::RR73) return true;
+  // Both reports are exchanged once we have received theirs and our report or
+  // R+report has actually gone out on the air.
+  if (s.step == QsoStep::RR73) return s.reportSent || s.rReportSent;
   return s.step == QsoStep::RReport && s.rReportSent;
 }
 

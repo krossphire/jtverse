@@ -957,17 +957,30 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           else if ((d.kind == MessageKind::RR73 || d.kind == MessageKind::RRR)
                    && (s.step == QsoStep::Report || s.step == QsoStep::RReport || s.step == QsoStep::RR73))
             {
-              s.step = QsoStep::Logged;
-              s.nextTxMessage = s.call + " " + myCall_ + " 73";
-              slotAdvanced[static_cast<size_t> (i)] = true;
-              completedNow = !s.logged;
+              // Hard rule 5: on air (s.transmitted), only complete on received RR73/RRR when
+              // our report or R+report was actually sent (offline rx-only tests have !s.transmitted
+              // and produce q.live == false).
+              bool const reportExchanged = singleBridge_ || !s.transmitted || s.reportSent || s.rReportSent
+                                           || !s.rptRcvd.empty ();
+              if (reportExchanged)
+                {
+                  s.step = QsoStep::Logged;
+                  s.nextTxMessage = s.call + " " + myCall_ + " 73";
+                  slotAdvanced[static_cast<size_t> (i)] = true;
+                  completedNow = !s.logged;
+                }
             }
-          else if (d.kind == MessageKind::SeventyThree && (s.step == QsoStep::RR73 || s.step == QsoStep::RReport))
+          else if (d.kind == MessageKind::SeventyThree
+                   && (s.step == QsoStep::RR73 || (s.step == QsoStep::RReport && (!s.transmitted || s.rReportSent))))
             {
-              s.step = QsoStep::Logged;
-              s.nextTxMessage.clear ();
-              slotAdvanced[static_cast<size_t> (i)] = true;
-              completedNow = !s.logged;
+              bool const reportExchanged = singleBridge_ || !s.transmitted || s.reportSent || s.rReportSent;
+              if (reportExchanged)
+                {
+                  s.step = QsoStep::Logged;
+                  s.nextTxMessage.clear ();
+                  slotAdvanced[static_cast<size_t> (i)] = true;
+                  completedNow = !s.logged;
+                }
             }
 
           if (singleBridge_ && completedNow)
@@ -1371,6 +1384,10 @@ void MultiQsoSequencer::noteMultiTransmission (std::string const& message)
         {
           s.transmitted = true;
           s.txPendingReply = true;
+          if (d.kind == MessageKind::Report || d.kind == MessageKind::RReport)
+            {
+              s.reportSent = true;
+            }
           if (s.step == QsoStep::RReport && d.kind == MessageKind::RReport)
             {
               s.rReportSent = true;
@@ -1394,6 +1411,7 @@ void MultiQsoSequencer::appendRr73SentCompletions (PeriodResult& result, int64_t
     {
       auto& s = slots_[static_cast<size_t> (i)];
       if (s.isEmpty () || s.step != QsoStep::RR73 || !s.rr73Sent || s.logged) continue;
+      if (s.rptRcvd.empty ()) continue;
       s.logged = true;
       s.timeOffUtcSec = nowUtcSec;
       CompletedQso q;
