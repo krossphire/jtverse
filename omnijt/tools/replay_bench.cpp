@@ -5,6 +5,7 @@
 // no UI, no radio access. See omnijt/tools/REPLAY_BENCH_README.md.
 
 #include "omnijt/MultiQsoSequencer.hpp"
+#include "omnijt/Slot3Level.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -423,6 +424,9 @@ struct Result {
   int counterfactual = 0;
   int observedDropped = 0;
   int swaps = 0;
+  int lvl2 = 0;   // tweaks: TX periods at the 2-stream level (slot 3 only when needed)
+  int lvl3 = 0;   // tweaks: TX periods at the 3-stream level
+  int lvlOther = 0;
   std::vector<std::string> trace;
   int64_t wrapDoneAt = -1;
 };
@@ -480,6 +484,7 @@ Result run (Window const& w, Config const& cfg, bool trace)
 {
   Log const& log = *w.log;
   PartnerModel pm = buildModel (log);
+  Slot3LevelSchedule slot3;
   Result res;
 
   MultiQsoSequencer seq (cfg.maxQsos);
@@ -923,6 +928,17 @@ Result run (Window const& w, Config const& cfg, bool trace)
               if (haveLate && cfg.lateSwap && pendingLate != pendingEarly) { air = pendingLate; ++res.swaps; }
             }
           simTx[t] = air;
+          if (cfg.maxQsos == 3 && enabled)
+            {
+              // tweaks: level decided from the waveform built at the period
+              // start (early decision), never from the late swap.
+              int const streams = static_cast<int> (pendingEarly.size ());
+              bool slot3Busy = false;
+              for (auto const& sl : seq.qsoSlots ()) if (sl.index >= 2 && !sl.isEmpty ()) slot3Busy = true;
+              bool const thirdWaiting = !slot3Busy && streams < 3 && seq.hasNext ();
+              int const dv = slot3.decideAtPeriodStart (true, 3, slot3Busy ? std::max (streams, 3) : streams, thirdWaiting);
+              if (dv == 2) ++res.lvl2; else if (dv == 3) ++res.lvl3; else ++res.lvlOther;
+            }
           if (!air.empty ())
             {
               ++res.txPeriods;
@@ -1093,7 +1109,9 @@ int main (int argc, char** argv)
           qsoLists.push_back (w.name + " | " + c.name + " |" + q
             + (c.wrapUp ? " | wrap-up done " + (r.wrapDoneAt > 0 ? hms (r.wrapDoneAt) : std::string ("not within 3 min")) : std::string ())
             + " | CQ-only TX periods " + std::to_string (r.cqPeriods)
-            + " | late swaps " + std::to_string (r.swaps));
+            + " | late swaps " + std::to_string (r.swaps)
+            + (c.maxQsos == 3 ? " | slot3-when-needed TX periods at 2-stream level " + std::to_string (r.lvl2)
+               + ", at 3-stream level " + std::to_string (r.lvl3) : std::string ()));
           if (trace)
             {
               std::printf ("\nTRACE %s / %s\n", w.name.c_str (), c.name.c_str ());
