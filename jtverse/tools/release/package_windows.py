@@ -12,7 +12,7 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
-HERE = ROOT / ".github" / "release"
+HERE = Path(__file__).resolve().parent
 
 
 def read(path):
