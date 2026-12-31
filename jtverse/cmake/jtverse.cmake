@@ -27,3 +27,5 @@ set (OMNIJT_APP_CXXSRCS
   jtverse/hooks/MainWindowBridgeAlerts.cpp
   jtverse/hooks/MainWindowBridgeTx.cpp
 )
+
+list (APPEND CMAKE_AUTOUIC_SEARCH_PATHS "${CMAKE_SOURCE_DIR}/widgets")

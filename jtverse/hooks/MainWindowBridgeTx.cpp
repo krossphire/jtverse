@@ -2,7 +2,7 @@
 // alpha11 MainWindow wiring: per-stream waterfall TX markers and mid-TX retuning.
 
 #include "jtverse/hooks/MainWindowBridge.hpp"
-#include "widgets/ui_mainwindow.h"
+#include "ui_mainwindow.h"
 #include "widgets/widegraph.h"
 
 #include <QStatusBar>

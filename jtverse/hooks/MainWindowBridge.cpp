@@ -3,7 +3,7 @@
 // stock widgets/mainwindow.h and widgets/mainwindow.cpp.
 
 #include "jtverse/hooks/MainWindowBridge.hpp"
-#include "widgets/ui_mainwindow.h"
+#include "ui_mainwindow.h"
 #include "widgets/widegraph.h"
 #include "widgets/logqso.h"
 #include "Decoder/decodedtext.h"

@@ -5,7 +5,7 @@
 // Kept out of widgets/mainwindow.cpp; that file only gets small hooks.
 
 #include "jtverse/hooks/MainWindowBridge.hpp"
-#include "widgets/ui_mainwindow.h"
+#include "ui_mainwindow.h"
 #include "jtverse/src/DuplicateRules.hpp"
 #include "jtverse/ui/Theme.hpp"
 #include "Decoder/decodedtext.h"
