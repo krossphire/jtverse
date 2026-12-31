@@ -1,7 +1,4 @@
 #include "Modulator.hpp"
-#include "omnijt/DummyLoadBench.hpp"
-#include <algorithm>
-#include <cmath>
 #include <limits>
 #include <qmath.h>
 #include <QDateTime>
@@ -12,7 +9,6 @@
 #include "widgets/mainwindow.h" // TODO: G4WJS - break this dependency
 #include "Audio/soundout.h"
 #include "commons.h"
-#include "omnijt/MultiStreamTx.hpp"
 
 #include "moc_Modulator.cpp"
 
@@ -105,36 +101,7 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
         }
     }
 
-  // M1/M4: latch two-tone state on the audio thread so GUI flag clears cannot
-  // switch an active modulator back to a 0 dBFS single tone.
-  if (m_tuning)
-    {
-      int const loopLen = omnijt::twoToneLoopSamples ();
-      m_twoToneLatched = (loopLen > 0);
-      m_twoToneLoopLen = m_twoToneLatched ? loopLen : 0;
-    }
-  else
-    {
-      m_twoToneLatched = false;
-      m_twoToneLoopLen = 0;
-    }
-  m_twoToneFadingOut = false;
-  m_twoToneFadeOutPos = 0;
-  m_twoToneFadeOutLen = 0;
-
-  // M3: on the multi-stream sentinel path (-4), apply a 10 ms raised-cosine
-  // fade-in when playback starts mid-waveform (m_ic > 0).
-  m_lateStartFadeLen = 0;
-  m_lateStartFadePos = 0;
-  if (!m_tuning
-      && m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5
-      && m_ic > 0)
-    {
-      m_lateStartFadeLen = std::max (1u, m_frameRate / 100u);
-    }
-
-  m_multiTxPlayer.start (m_frameRate, !m_tuning
-      && m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5);
+  m_jtv.onStart (m_tuning, m_toneSpacing, m_frameRate, m_ic); // JTverse hook
   initialize (QIODevice::ReadOnly, channel);
   Q_EMIT stateChanged ((m_state = (synchronize && m_silentFrames) ?
                         Synchronizing : Active));
@@ -154,28 +121,9 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
 
 void Modulator::tune (bool newState)
 {
-  if (newState)
-    {
-      m_tuning = true;
-      int const loopLen = omnijt::twoToneLoopSamples ();
-      m_twoToneLatched = (loopLen > 0);
-      m_twoToneLoopLen = m_twoToneLatched ? loopLen : 0;
-      m_twoToneFadingOut = false;
-      m_twoToneFadeOutPos = 0;
-      m_twoToneFadeOutLen = 0;
-    }
-  else if (m_twoToneLatched && m_state != Idle)
-    {
-      // M3: fade out two-tone over ~10 ms before going idle instead of an abrupt cut.
-      m_twoToneFadingOut = true;
-      m_twoToneFadeOutPos = 0;
-      m_twoToneFadeOutLen = std::max (1u, m_frameRate / 100u);
-    }
-  else
-    {
-      m_tuning = false;
-      stop (true);
-    }
+  if (m_jtv.onTune (newState, m_state != Idle, m_frameRate)) return; // JTverse hook
+  m_tuning = newState;
+  if (!m_tuning) stop (true);
 }
 
 void Modulator::stop (bool quick)
@@ -201,14 +149,7 @@ void Modulator::close ()
     {
       Q_EMIT stateChanged ((m_state = Idle));
     }
-  m_twoToneLatched = false;
-  m_twoToneLoopLen = 0;
-  m_twoToneFadingOut = false;
-  m_twoToneFadeOutPos = 0;
-  m_twoToneFadeOutLen = 0;
-  m_lateStartFadeLen = 0;
-  m_lateStartFadePos = 0;
-  m_multiTxPlayer.stop ();
+  m_jtv.onClose (); // JTverse hook
   AudioDevice::close ();
 }
 
@@ -382,48 +323,14 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
           sample=qRound(m_amp*qSin(m_phi));
 
 //Here's where we transmit from a precomputed wave[] array:
-          // alpha7: dummy-load two-tone bench signal, played through the Tune path.
-          // M1/M4: use latched audio-thread state; M3: optional fade-out on stop.
-          if(m_tuning and m_twoToneLatched) {
-            int const loopLen = m_twoToneLoopLen;
-            constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
-            qint64 const idx = (loopLen > 0 && m_ic >= 0) ? (m_ic % loopLen) : -1;
-            float wf = (idx >= 0 && idx < kFoxWaveLen) ? foxcom_.wave[idx] : 0.0f;
-            if (m_twoToneFadingOut) {
-              if (m_twoToneFadeOutPos < m_twoToneFadeOutLen) {
-                double const phase = 0.5 * m_twoPi * static_cast<double> (m_twoToneFadeOutPos)
-                  / static_cast<double> (m_twoToneFadeOutLen);
-                double const gain = 0.5 * (1.0 + std::cos (phase));
-                wf = static_cast<float> (static_cast<double> (wf) * gain);
-                ++m_twoToneFadeOutPos;
-              } else {
-                wf = 0.0f;
-                m_amp = 0.0;
-                m_tuning = false;
-              }
-            }
-            uint64_t ds = static_cast<uint64_t> (m_ditherState);
-            sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
-            m_ditherState = static_cast<quint64> (ds);
+          if(m_tuning and m_jtv.twoToneActive ()) { // JTverse hook
+            sample=m_jtv.nextTwoToneSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])), m_amp, m_tuning);
           } else if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
             m_amp=32767.0;
-            if (m_toneSpacing <= omnijt::MultiStreamTx::kModulatorToneSpacingSentinel + 0.5) {
-              constexpr qint64 kFoxWaveLen = static_cast<qint64> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]));
-              float wf = (m_ic >= 0 && m_ic < kFoxWaveLen) ? foxcom_.wave[m_ic] : 0.0f;
-              wf = m_multiTxPlayer.sample (m_ic, wf);
-              if (m_lateStartFadePos < m_lateStartFadeLen) {
-                double const phase = 0.5 * m_twoPi * static_cast<double> (m_lateStartFadePos)
-                  / static_cast<double> (m_lateStartFadeLen);
-                double const gain = 0.5 * (1.0 - std::cos (phase));
-                wf = static_cast<float> (static_cast<double> (wf) * gain);
-                ++m_lateStartFadePos;
-              }
-              uint64_t ds = static_cast<uint64_t> (m_ditherState);
-              sample = omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ds);
-              m_ditherState = static_cast<quint64> (ds);
-            } else {
+            if (m_jtv.isMultiStreamSentinel (m_toneSpacing)) // JTverse hook
+              sample=m_jtv.nextMultiStreamSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])));
+            else
               sample=qRound(m_amp*foxcom_.wave[m_ic]);
-            }
           }
 /*
           if((m_ic<1000 or (4*m_symbolsLength*m_nsps - m_ic) < 1000) and (m_ic%10)==0) {

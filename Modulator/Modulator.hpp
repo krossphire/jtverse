@@ -5,7 +5,7 @@
 #include <QPointer>
 
 #include "Audio/AudioDevice.hpp"
-#include "omnijt/Alpha11Tx.hpp"
+#include "omnijt/ModulatorHook.hpp" // JTverse hook
 
 class SoundOutput;
 
@@ -69,7 +69,6 @@ private:
   double m_nsps;
   double m_frequency;
   double m_frequency0;
-  quint64 m_ditherState {0x5A17C0FFEE1234ULL};
   double m_snr;
   double m_fac;
   double m_toneSpacing;
@@ -93,17 +92,7 @@ private:
   unsigned m_isym0;
   int m_j0;
   double m_toneFrequency0;
-
-  // M1/M4: latched two-tone state (audio thread only, cleared in close()).
-  bool m_twoToneLatched {false};
-  int m_twoToneLoopLen {0};
-  // M3: raised-cosine fade-in on late multi-stream start, fade-out on two-tone stop.
-  unsigned m_lateStartFadeLen {0};
-  unsigned m_lateStartFadePos {0};
-  bool m_twoToneFadingOut {false};
-  unsigned m_twoToneFadeOutPos {0};
-  unsigned m_twoToneFadeOutLen {0};
-  omnijt::MultiTxPlayer m_multiTxPlayer;   // alpha11: separate buffers for mid-TX changes
+  omnijt::ModulatorHook m_jtv; // JTverse hook
 };
 
 #endif
