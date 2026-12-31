@@ -968,6 +968,18 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
     if (txMsgs.empty ()) return false;
   }
 
+  // tweaks: slot 3 only when needed. Decided here, once per our TX period,
+  // from the QSOs actually selected for this waveform.
+  int slot3Divisor = 0;
+  {
+    int const removed = m_slot3Level.prepare (
+      m_slot3WhenNeeded, maxQsos, txMsgs, m_multiQsoSequencer.qsoSlots (),
+      m_multiQsoSequencer.maxTries (), !m_txGate.dummyLoadTestMode);
+    if (removed >= 0 && removed < static_cast<int> (txSlots.size ()))
+      txSlots.erase (txSlots.begin () + removed);
+    slot3Divisor = m_slot3Level.divisor ();
+  }
+
   omnijt::TxMode const txMode = (mw->m_mode == "FT4") ? omnijt::TxMode::FT4 : omnijt::TxMode::FT8;
   int const txFreq = mw->ui->TxFreqSpinBox->value ();
   double const baseFreq = static_cast<double> (txFreq - pendingXIT (txFreq));
@@ -987,15 +999,9 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   txcfg.targetPeakDbfs = std::min (m_multiStreamTargetPeakDbfs, -1.0);
   txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode
     || m_txGate.evaluate (maxQsos) == omnijt::TxGateDecision::AllowMultiStream;
-  // tweaks: slot 3 only when needed. Decided here, once per TX period, when the
-  // waveform is built; stored in m_mqTx.cfg so late swaps reuse the same level.
+  // Stored in m_mqTx.cfg so late swaps reuse the same level.
   {
-    bool slot3Busy = false;
-    for (auto const& sl : m_multiQsoSequencer.qsoSlots ())
-      if (sl.index >= 2 && !sl.isEmpty ()) slot3Busy = true;
-    bool const thirdWaiting = !slot3Busy && txMsgs.size () < 3 && m_multiQsoSequencer.hasNext ();
-    txcfg.levelDivisor = m_slot3Level.decideAtPeriodStart (
-      m_slot3WhenNeeded, maxQsos, slot3Busy ? std::max (3, static_cast<int> (txMsgs.size ())) : static_cast<int> (txMsgs.size ()), thirdWaiting);
+    txcfg.levelDivisor = slot3Divisor;
     if (m_slot3WhenNeeded && maxQsos == 3 && m_multiQsoStrip)
       {
         m_multiQsoStrip->setTxReadout (static_cast<int> (txMsgs.size ()),
@@ -1093,7 +1099,30 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   }
   m_pendingMultiStreamTxMsgs.clear ();
   m_multiTxStreams = txRes.numStreams;
-  m_multiTxPendingLog = txRes.numStreams > 1;
+  std::string const levelReason = (m_slot3WhenNeeded && maxQsos == 3) ? m_slot3Level.reason () : std::string ();
+  if (!levelReason.empty ())
+    {
+      omnijt::SequencerEvent e;
+      e.type = "slot3-level";
+      e.slot = m_slot3Level.eventSlot ();
+      e.maxQsos = maxQsos;
+      int const lockedParity = m_multiQsoSequencer.lockedTxParity ();
+      if (lockedParity >= 0)
+        e.parity = lockedParity ? "odd" : "even";
+      else
+        {
+          qint64 const txPeriodMs = (mw->m_mode == "FT4") ? 7500 : 15000;
+          e.parity = ((QDateTime::currentMSecsSinceEpoch () + 1000) / txPeriodMs) % 2 ? "odd" : "even";
+        }
+      e.mode = mw->m_mode.toStdString ();
+      e.band = band.toStdString ();
+      e.call = m_slot3Level.eventCall ();
+      e.reason = levelReason;
+      e.message = m_slot3Level.detail () + " | per-stream divisor " + QString::number (txcfg.levelDivisor).toStdString ()
+                + ", streams " + QString::number (txRes.numStreams).toStdString ();
+      omnijt::Diag::event (e);
+    }
+  m_multiTxPendingLog = txRes.numStreams > 1 || !levelReason.empty ();
   if (m_multiTxPendingLog)
     {
       QLocale const c = QLocale::c ();
@@ -1107,6 +1136,8 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
         + "," + c.toString (txRes.peakDbfs, 'f', 2)
         + "," + c.toString (txRes.perStreamPowerRelSingleDb, 'f', 2)
         + "," + QStringLiteral ("%1").arg (benchTx ? "dummy-load" : "normal");
+      if (!levelReason.empty ())
+        m_mqTx.logSuffix += QStringLiteral ("; ") + QString::fromStdString (levelReason);
       m_multiTxLogLine = m_mqTx.logPrefix + freqs.join (";") + m_mqTx.logSuffix;
     }
 
@@ -1137,7 +1168,6 @@ void omnijt::MainWindowBridge::jtverseMultiTxStarted ()
 {
   if (!m_multiTxPendingLog || !m_useMultiStreamSentinelThisPeriod || mw->m_tune) return;
   m_multiTxPendingLog = false;
-  if (m_multiTxStreams < 2) return;
   std::string const base = omnijt::Diag::instance ().baseDir ();
   if (!base.empty ())
     {
@@ -1152,7 +1182,7 @@ void omnijt::MainWindowBridge::jtverseMultiTxStarted ()
           f.write (line.toUtf8 ());
         }
     }
-  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (m_multiTxStreams);
+  if (m_multiQsoStrip && m_multiTxStreams >= 2) m_multiQsoStrip->setMultiTxIndicator (m_multiTxStreams);
 }
 
 void omnijt::MainWindowBridge::jtverseUpdateMultiTxIndicator ()

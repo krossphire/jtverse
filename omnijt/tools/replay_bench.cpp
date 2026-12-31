@@ -406,6 +406,7 @@ struct Config {
   bool wrapUp = false;         // press Wrap Up at window end
   bool counterfactual = true;
   bool guided = false;         // incident replay: follow the real logged picks
+  bool slot3WhenNeeded = false; // tweaks: apply weak-partner deferral as in the app
 };
 
 struct QsoRec { std::string call; int64_t on; int64_t off; };
@@ -427,6 +428,7 @@ struct Result {
   int lvl2 = 0;   // tweaks: TX periods at the 2-stream level (slot 3 only when needed)
   int lvl3 = 0;   // tweaks: TX periods at the 3-stream level
   int lvlOther = 0;
+  int lvlOpened = 0, lvlDeferred = 0, lvlSteppedDown = 0;
   std::vector<std::string> trace;
   int64_t wrapDoneAt = -1;
 };
@@ -928,16 +930,58 @@ Result run (Window const& w, Config const& cfg, bool trace)
               if (haveLate && cfg.lateSwap && pendingLate != pendingEarly) { air = pendingLate; ++res.swaps; }
             }
           simTx[t] = air;
-          if (cfg.maxQsos == 3 && enabled)
+          int levelDivisor = 0;
+          bool levelDecision = false;
+          if (cfg.maxQsos == 3 && enabled && !pendingEarly.empty ())
             {
-              // tweaks: level decided from the waveform built at the period
-              // start (early decision), never from the late swap.
-              int const streams = static_cast<int> (pendingEarly.size ());
-              bool slot3Busy = false;
-              for (auto const& sl : seq.qsoSlots ()) if (sl.index >= 2 && !sl.isEmpty ()) slot3Busy = true;
-              bool const thirdWaiting = !slot3Busy && streams < 3 && seq.hasNext ();
-              int const dv = slot3.decideAtPeriodStart (true, 3, slot3Busy ? std::max (streams, 3) : streams, thirdWaiting);
-              if (dv == 2) ++res.lvl2; else if (dv == 3) ++res.lvl3; else ++res.lvlOther;
+              // Level is decided from the waveform built at the start of our
+              // TX period. Only actual TX periods advance the hysteresis.
+              std::vector<std::string> initial = pendingEarly;
+              if (cfg.slot3WhenNeeded)
+                {
+                  int const removed = slot3.prepare (true, 3, initial, seq.qsoSlots (), seq.maxTries ());
+                  if (removed >= 0)
+                    {
+                      std::string const held = normalizeCall (slot3.deferredCall ());
+                      bool const lateSwap = haveLate && cfg.lateSwap && pendingLate != pendingEarly;
+                      if (lateSwap)
+                        {
+                          // The app skips a late swap that would send the deferred station.
+                          for (auto const& m : air)
+                            if (normalizeCall (destOf (m)) == held)
+                              {
+                                air = initial;
+                                --res.swaps;
+                                break;
+                              }
+                        }
+                      else air = initial;
+                    }
+                  levelDivisor = slot3.divisor ();
+                }
+              else
+                {
+                  levelDivisor = slot3.decideAtPeriodStart (true, 3, static_cast<int> (initial.size ()));
+                }
+              levelDecision = true;
+
+              // Match the app: a late swap cannot add a third stream to a
+              // period that started at the 2-stream level.
+              if (cfg.slot3WhenNeeded && levelDivisor == 2 && air.size () > 2)
+                {
+                  air = initial;
+                  --res.swaps;
+                }
+              simTx[t] = air;
+            }
+          if (levelDecision)
+            {
+              if (levelDivisor == 2) ++res.lvl2; else if (levelDivisor == 3) ++res.lvl3; else ++res.lvlOther;
+              if (slot3.reason () == "opened") ++res.lvlOpened;
+              else if (slot3.reason () == "deferred-weak-partner") ++res.lvlDeferred;
+              else if (slot3.reason () == "stepped-down") ++res.lvlSteppedDown;
+              if (trace && !slot3.reason ().empty ())
+                res.trace.push_back (hms (t) + "  slot3-level " + slot3.reason () + ": " + slot3.detail ());
             }
           if (!air.empty ())
             {
@@ -1091,6 +1135,8 @@ int main (int argc, char** argv)
   add ("d1) Max QSOs 1", 1, true, true, false);
   add ("d2) Max QSOs 2", 2, true, true, false);
   add ("d3) Max QSOs 3", 3, true, true, false);
+  add ("d4) Max QSOs 3 (slot 3 only when needed)", 3, true, true, false);
+  cfgs.back ().slot3WhenNeeded = true;
   add ("e) alpha14 + Wrap Up at end", 2, true, true, true);
 
   std::printf ("| window | scenario | Max QSOs | hours | QSOs/h | QSOs | wasted TX periods | avg periods/QSO | callers seen/ignored/delayed | assumed replies |\n");
@@ -1111,7 +1157,10 @@ int main (int argc, char** argv)
             + " | CQ-only TX periods " + std::to_string (r.cqPeriods)
             + " | late swaps " + std::to_string (r.swaps)
             + (c.maxQsos == 3 ? " | slot3-when-needed TX periods at 2-stream level " + std::to_string (r.lvl2)
-               + ", at 3-stream level " + std::to_string (r.lvl3) : std::string ()));
+               + ", at 3-stream level " + std::to_string (r.lvl3)
+               + " | opened " + std::to_string (r.lvlOpened)
+               + ", deferred-weak-partner " + std::to_string (r.lvlDeferred)
+               + ", stepped-down " + std::to_string (r.lvlSteppedDown) : std::string ()));
           if (trace)
             {
               std::printf ("\nTRACE %s / %s\n", w.name.c_str (), c.name.c_str ());

@@ -231,13 +231,12 @@ void testSlot3Level ()
   check (sch.decideAtPeriodStart (true, 3, 2, false) == 3, "slot 3 freed: hold 1st TX period at 3");
   check (sch.decideAtPeriodStart (true, 3, 1, false) == 3, "slot 3 freed: hold 2nd TX period at 3");
   check (sch.decideAtPeriodStart (true, 3, 1, false) == 2, "after 2 held TX periods: back to 2");
-  // third waiting keeps level 3
+  // Waiting stations do not keep level 3 either.
   sch.decideAtPeriodStart (true, 3, 3, false);
-  check (sch.decideAtPeriodStart (true, 3, 2, true) == 3, "third station waiting: stay at 3");
-  check (sch.decideAtPeriodStart (true, 3, 2, true) == 3, "still waiting: stay at 3");
-  check (sch.decideAtPeriodStart (true, 3, 2, false) == 3, "waiting ended: hold 1");
-  check (sch.decideAtPeriodStart (true, 3, 2, false) == 3, "waiting ended: hold 2");
-  check (sch.decideAtPeriodStart (true, 3, 2, false) == 2, "waiting ended: back to 2");
+  check (sch.decideAtPeriodStart (true, 3, 2, true) == 3, "third station waiting: hold 1");
+  check (sch.decideAtPeriodStart (true, 3, 2, true) == 3, "still waiting: hold 2");
+  check (sch.decideAtPeriodStart (true, 3, 2, true) == 2, "only waiting station: back to 2");
+  check (sch.reason () == "stepped-down", "step-down reason is recorded");
   // re-adding slot 3 during hold restarts
   sch.decideAtPeriodStart (true, 3, 3, false);
   sch.decideAtPeriodStart (true, 3, 2, false);
@@ -268,13 +267,243 @@ void testSlot3Level ()
   check (d2.perStreamGain * 2.0 <= d2.targetPeakLinear + 1e-12, "peak bound: 2 streams at divisor 2 within targetPeak");
 }
 
+void testDirectCallerCooldown ()
+{
+  {
+    auto s = hunt1 ();
+    auto pc = s.priorityConfig (); pc.prioritizeCallers = true; s.setPriorityConfig (pc);
+    abandonW1AAA (s);
+    s.processPeriod ({mk ("CQ W1AAA FN31"), mk ("K1XYZ W1AAA FN31")}, 1, T0 + 120, "80m", "FT8");
+    check (s.isCoolingDown ("W1AAA", T0 + 121), "CQ or call to another station keeps the cool-down");
+    s.processPeriod ({mk ("K5PO W1AAA FN31")}, 1, T0 + 150, "80m", "FT8");
+    check (!s.isCoolingDown ("W1AAA", T0 + 151), "direct caller clears its cool-down");
+    check (hasSlot (s, "W1AAA"), "direct caller is answered under normal caller rules");
+    check (slotMsg (s, "W1AAA").rfind ("W1AAA K5PO ", 0) == 0, "message prepared for the direct caller");
+  }
+  {
+    auto s = hunt1 ();
+    auto pc = s.priorityConfig (); pc.prioritizeCallers = true; s.setPriorityConfig (pc);
+    abandonW1AAA (s);
+    s.processPeriod ({}, 1, T0 + 120, "80m", "FT8");
+    s.processLateDecode ({mk ("K5PO W1AAA -10")}, 1, T0 + 121, "80m", "FT8");
+    check (!s.isCoolingDown ("W1AAA", T0 + 122), "late direct caller clears its cool-down");
+    check (hasSlot (s, "W1AAA"), "late direct caller is picked");
+  }
+  {
+    MultiQsoSequencer s (1);
+    s.setMyStation ("K5PO", "EM26", "NA", "United States");
+    s.setMode (SequencerMode::Hunt);
+    SingleQsoState st;
+    auto cq = mk ("CQ W1AAA FN31");
+    auto d = s.processSingle ({cq}, st, 1, T0, "80m", "FT8");
+    check (d.call == "W1AAA", "Max 1 picks W1AAA");
+    st.call = "W1AAA"; st.step = QsoStep::Grid;
+    for (int i = 0; i < 4; ++i)
+      {
+        s.noteSingleTransmission ("W1AAA");
+        d = s.processSingle ({cq}, st, 1, T0 + 30 * (i + 1), "80m", "FT8");
+        if (d.action == SingleAction::Drop) break;
+      }
+    check (s.isCoolingDown ("W1AAA", T0 + 125), "Max 1: W1AAA cools down after abandon");
+    st = SingleQsoState {};
+    d = s.processSingle ({mk ("K5PO W1AAA FN31")}, st, 1, T0 + 150, "80m", "FT8");
+    check (!s.isCoolingDown ("W1AAA", T0 + 151), "Max 1: direct caller clears cool-down");
+  }
+  {
+    // A direct caller still obeys normal rules, such as the blocklist.
+    auto s = hunt1 ();
+    abandonW1AAA (s);
+    auto pc = s.priorityConfig (); pc.blocklist.insert ("W1AAA"); s.setPriorityConfig (pc);
+    s.processPeriod ({mk ("K5PO W1AAA FN31")}, 1, T0 + 120, "80m", "FT8");
+    check (!hasSlot (s, "W1AAA"), "direct caller that is blocklisted is still rejected");
+  }
+}
+
+QsoSlot activeSlot (int index, std::string call, QsoStep step, std::string report = "", int tries = 1)
+{
+  QsoSlot s;
+  s.index = index;
+  s.call = call;
+  s.step = step;
+  s.rptRcvd = report;
+  s.tries = tries;
+  s.generation = static_cast<uint64_t> (index + 1);
+  s.transmitted = !report.empty () || step != QsoStep::Report;
+  s.nextTxMessage = call + " K5PO " + (step == QsoStep::RR73 ? "RR73" : step == QsoStep::RReport ? "R-10" : "-10");
+  return s;
+}
+
+QsoSlot newSlot (int index, std::string call)
+{
+  QsoSlot s = activeSlot (index, call, QsoStep::Report);
+  s.transmitted = false;
+  s.generation = static_cast<uint64_t> (10 + index);
+  return s;
+}
+
+std::vector<std::string> msgsOf (std::vector<QsoSlot> const& slots)
+{
+  std::vector<std::string> m;
+  for (auto const& s : slots) if (!s.isEmpty () && !s.nextTxMessage.empty ()) m.push_back (s.nextTxMessage);
+  return m;
+}
+
+void testSlot3SecondPass ()
+{
+  // 1. Only a selected third QSO in the outgoing waveform changes the level.
+  {
+    MultiQsoSequencer s (3);
+    s.setMyStation ("K5PO", "EM26", "NA", "United States");
+    s.setMode (SequencerMode::Run);
+    s.processPeriod ({mk ("K5PO W1AAA FN31"), mk ("K5PO W2BBB FN20")}, 1, T0, "80m", "FT8");
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (s.qsoSlots ());
+    check (m.size () == 2, "two callers selected");
+    check (sch.prepare (true, 3, m, s.qsoSlots ()) == -1 && sch.divisor () == 2,
+           "two selected QSOs: 2-stream level");
+
+    // Two real streams, one of them in physical slot index 2.
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RReport, "-10"),
+      activeSlot (2, "W3CCC", QsoStep::RReport, "-12")
+    };
+    m = msgsOf (slots);
+    check (sch.prepare (true, 3, m, slots) == -1 && sch.divisor () == 2 && sch.reason ().empty (),
+           "occupied slot index 2 with only two outgoing QSOs stays at 2");
+
+    slots.insert (slots.begin () + 1, newSlot (1, "W2BBB"));
+    m = msgsOf (slots);
+    check (sch.prepare (true, 3, m, slots) == -1 && m.size () == 3 && sch.divisor () == 3,
+           "third selected QSO about to be sent: 3-stream level");
+    check (sch.reason () == "opened", "opening is recorded");
+
+    // Step down ignores waiting callers too.
+    s.processPeriod ({mk ("K5PO W3CCC EM12"), mk ("K5PO W4DDD EN50")}, 1, T0 + 30, "80m", "FT8");
+    std::vector<QsoSlot> two (slots.begin (), slots.begin () + 2);
+    int const e1 = (m = msgsOf (two), sch.prepare (true, 3, m, two), sch.divisor ());
+    int const e2 = (m = msgsOf (two), sch.prepare (true, 3, m, two), sch.divisor ());
+    int const e3 = (m = msgsOf (two), sch.prepare (true, 3, m, two), sch.divisor ());
+    check (e1 == 3 && e2 == 3 && e3 == 2, "no third QSO selected: step down after two held TX periods");
+  }
+
+  // 2. Weak-partner deferral.
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RR73, "R-18"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    int removed = sch.prepare (true, 3, m, slots);
+    check (removed == 2 && m.size () == 2 && sch.divisor () == 2, "-18 final exchange: hold the third QSO");
+    check (sch.reason () == "deferred-weak-partner" && sch.deferredCall () == "W3CCC", "deferral is recorded");
+
+    // Weak partner did not finish: open at the next TX period anyway.
+    m = msgsOf (slots);
+    removed = sch.prepare (true, 3, m, slots);
+    check (removed == -1 && m.size () == 3 && sch.divisor () == 3, "deferral lasts at most one TX period");
+    check (sch.reason () == "opened", "opening after deferral is recorded");
+  }
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RR73, "-22"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    sch.prepare (true, 3, m, slots);
+    check (m.size () == 2, "-22 partner defers slot 3");
+    // Weak partner finishes; third QSO now starts with only two streams.
+    slots.erase (slots.begin ());
+    for (auto& q : slots) q.transmitted = q.call != "W3CCC";
+    m = msgsOf (slots);
+    int removed = sch.prepare (true, 3, m, slots);
+    check (removed == -1 && m.size () == 2 && sch.divisor () == 2, "weak partner finished: remaining QSOs go out at 2");
+  }
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RReport, "-20"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    check (sch.prepare (true, 3, m, slots) == -1 && m.size () == 3 && sch.divisor () == 3,
+           "weak partner needs more than one TX period: open anyway");
+    check (sch.reason () == "opened", "undeferred opening is recorded");
+  }
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RR73, "-17"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    check (sch.prepare (true, 3, m, slots) == -1 && sch.divisor () == 3, "-17 is not a weak partner");
+  }
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RR73, "-18"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-24"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    check (sch.prepare (true, 3, m, slots) == -1 && sch.divisor () == 3,
+           "a second weak partner that needs longer prevents deferral");
+  }
+  {
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RR73, "-18"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    Slot3LevelSchedule sch;
+    auto m = msgsOf (slots);
+    check (sch.prepare (false, 3, m, slots) == -1 && m.size () == 3 && sch.divisor () == 3 && sch.reason ().empty (),
+           "option off: no deferral, constant level, no event");
+  }
+
+  // 3. Hysteresis counts our transmitted periods. Drive through the sequencer
+  // across TX cycles; no-transmission periods do not call prepare().
+  {
+    Slot3LevelSchedule sch;
+    std::vector<QsoSlot> slots = {
+      activeSlot (0, "W1AAA", QsoStep::RReport, "-10"),
+      activeSlot (1, "W2BBB", QsoStep::RReport, "-10"),
+      newSlot (2, "W3CCC")
+    };
+    auto tx = [&] (std::vector<QsoSlot> const& q) {
+      auto m = msgsOf (q);
+      sch.prepare (true, 3, m, q);
+      return sch.divisor ();
+    };
+    check (tx (slots) == 3, "hysteresis: three QSOs at level 3");
+    slots.pop_back ();
+    check (tx (slots) == 3 && sch.reason ().empty (), "hysteresis: first own TX period without slot 3");
+    // A third QSO returning during the hold keeps level 3 and restarts the count.
+    auto again = slots; again.push_back (newSlot (2, "W4DDD"));
+    check (tx (again) == 3 && sch.reason ().empty (), "hysteresis: third QSO returns during hold");
+    check (tx (slots) == 3, "hysteresis: restarted first hold TX period");
+    check (tx (slots) == 3, "hysteresis: restarted second hold TX period");
+    check (tx (slots) == 2, "hysteresis: third own TX period steps down");
+    check (sch.reason () == "stepped-down", "hysteresis: step-down recorded");
+    check (tx (slots) == 2 && sch.reason ().empty (), "hysteresis: step-down recorded only once");
+  }
+}
+
 } // namespace
 
 int main ()
 {
   testCooldown ();
   testLateEndOfQso ();
+  testDirectCallerCooldown ();
   testSlot3Level ();
+  testSlot3SecondPass ();
   std::cout << "test_tweaks: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

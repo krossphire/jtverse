@@ -268,6 +268,17 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
   // keep the current waveform; the third station goes out next period.
   if (m_mqTx.cfg.levelDivisor == 2 && m_mqTx.cfg.maxQsos == 3 && txMsgs.size () > 2)
     return false;
+  // A station deferred for a weak partner stays deferred for this whole TX period.
+  if (m_slot3WhenNeeded && m_mqTx.cfg.maxQsos == 3 && !m_slot3Level.deferredCall ().empty ())
+    {
+      for (auto const& message : txMsgs)
+        {
+          omnijt::DecodedInput d;
+          if (omnijt::parseFt8Message (message, d) && d.kind != omnijt::MessageKind::CQ
+              && omnijt::normalizeCall (d.toCall) == omnijt::normalizeCall (m_slot3Level.deferredCall ()))
+            return false;
+        }
+    }
 
   bool const isFt4 = (mw->m_mode == "FT4");
   double const periodSec = isFt4 ? 7.5 : 15.0;
@@ -481,6 +492,8 @@ void omnijt::MainWindowBridge::jtverseCheckContextChange ()
 
   if (!reason.isEmpty ())
     {
+      m_multiQsoSequencer.clearAllCooldowns ();
+      m_slot3Level.reset ();
       m_jtverseDialDebouncer.reset (static_cast<int64_t> (dial));
       jtverseClearSlotsOnContextChange (reason, prevBand, prevMode, prevDial);
       return;
