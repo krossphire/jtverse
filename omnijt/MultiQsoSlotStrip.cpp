@@ -3,6 +3,7 @@
 #include "MultiQsoSlotStrip.hpp"
 #include "Theme.hpp"
 #include "Alpha11Ui.hpp"
+#include "StripCardModel.hpp"
 
 #include <QDateTime>
 #include <QEvent>
@@ -19,6 +20,9 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <cmath>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QFontMetrics>
 
 namespace omnijt {
 
@@ -35,6 +39,136 @@ constexpr int kChipFlashMs = 4000;
 QString esc (QString const& s) { return s.toHtmlEscaped (); }
 
 } // namespace
+
+
+// ---------------------------------------------------------------- strip-v2 step box
+//
+// One progress box: small step label on top, exchange value below, optional
+// try badge in the top-right corner. Painted directly so borders (solid,
+// dashed) and fills are exact in both themes.
+class StepBox final : public QWidget
+{
+public:
+  explicit StepBox (QWidget * parent) : QWidget (parent)
+  {
+    setFixedHeight (30);
+    setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Fixed);
+  }
+
+  void set (StepBoxView const& v, Theme const& th)
+  {
+    view_ = v;
+    theme_ = th;
+    update ();
+  }
+
+protected:
+  void paintEvent (QPaintEvent *) override
+  {
+    QPainter p (this);
+    p.setRenderHint (QPainter::Antialiasing, true);
+    QRectF const r = QRectF (rect ()).adjusted (0.75, 0.75, -0.75, -0.75);
+    bool const dark = theme_.dark;
+
+    QColor fill (Qt::transparent), border, labelCol, valueCol;
+    Qt::PenStyle pen = Qt::SolidLine;
+    double bw = 1.0;
+    bool bold = false;
+    switch (view_.state)
+      {
+      case BoxState::Done:
+        fill = dark ? QColor ("#2e6b3a") : QColor ("#a5d6a7");
+        border = fill;
+        labelCol = dark ? QColor ("#cfe8d3") : QColor ("#1b4d22");
+        valueCol = dark ? QColor ("#ffffff") : QColor ("#0d2f12");
+        break;
+      case BoxState::Current:
+        fill = dark ? QColor ("#1d3147") : QColor ("#e3f0fb");
+        border = dark ? QColor ("#6cb6ff") : QColor ("#1565c0");
+        bw = 1.6;
+        bold = true;
+        labelCol = border;
+        valueCol = dark ? QColor ("#ffffff") : QColor ("#0d2f4f");
+        break;
+      case BoxState::Waiting:
+        fill = dark ? QColor ("#2b2f33") : QColor ("#f3f3f3");
+        border = dark ? QColor ("#d9b25a") : QColor ("#a8741a");
+        pen = Qt::DashLine;
+        labelCol = border;
+        valueCol = dark ? QColor ("#f0e2bf") : QColor ("#4a3508");
+        break;
+      case BoxState::Failed:
+        fill = dark ? QColor ("#4a1f1f") : QColor ("#fde0e0");
+        border = dark ? QColor ("#ef5350") : QColor ("#c62828");
+        bw = 1.6;
+        bold = true;
+        labelCol = dark ? QColor ("#ffb4b0") : QColor ("#8e1b1b");
+        valueCol = dark ? QColor ("#ffffff") : QColor ("#6d1010");
+        break;
+      case BoxState::Pending:
+      default:
+        fill = QColor (theme_.step);
+        border = fill;
+        labelCol = dark ? QColor ("#8d9aa6") : QColor ("#8a8a8a");
+        valueCol = labelCol;
+        break;
+      }
+
+    QPen bp (border, bw, pen);
+    p.setPen (bp);
+    p.setBrush (fill);
+    p.drawRoundedRect (r, 2.5, 2.5);
+
+    QFont lf = font ();
+    lf.setPixelSize (8);
+    lf.setBold (false);
+    QFont vf = font ();
+    vf.setPixelSize (12);
+    vf.setBold (bold || view_.state == BoxState::Done);
+
+    QRectF const top (r.left (), r.top () + 1, r.width (), 10);
+    QRectF const bot (r.left (), r.top () + 10, r.width (), r.height () - 11);
+    p.setFont (lf);
+    p.setPen (labelCol);
+    p.drawText (top.adjusted (4, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, QString::fromStdString (view_.label));
+    if (!view_.value.empty ())
+      {
+        p.setFont (vf);
+        p.setPen (valueCol);
+        QString const val = QString::fromStdString (view_.value);
+        QFontMetrics fm (vf);
+        while (fm.horizontalAdvance (val) > r.width () - 4 && vf.pixelSize () > 8)
+          {
+            vf.setPixelSize (vf.pixelSize () - 1);
+            p.setFont (vf);
+            fm = QFontMetrics (vf);
+          }
+        p.drawText (bot, Qt::AlignHCenter | Qt::AlignVCenter, val);
+      }
+
+    if (!view_.badge.empty ())
+      {
+        QFont bf = font ();
+        bf.setPixelSize (7);
+        bf.setBold (true);
+        QFontMetrics const bm (bf);
+        QString const b = QString::fromStdString (view_.badge);
+        double const w = bm.horizontalAdvance (b) + 4;
+        QRectF const br (r.right () - w - 1, r.top () + 1, w, 9);
+        p.setPen (Qt::NoPen);
+        p.setBrush (view_.state == BoxState::Failed ? QColor ("#c62828")
+                    : (dark ? QColor ("#0f1c2b") : QColor ("#ffffff")));
+        p.drawRoundedRect (br, 2, 2);
+        p.setFont (bf);
+        p.setPen (view_.state == BoxState::Failed ? QColor ("#ffffff") : border);
+        p.drawText (br, Qt::AlignCenter, b);
+      }
+  }
+
+private:
+  StepBoxView view_;
+  Theme theme_;
+};
 
 MultiQsoSlotStrip::MultiQsoSlotStrip (QWidget * parent)
   : QFrame (parent)
@@ -263,19 +397,16 @@ void MultiQsoSlotStrip::buildCard (int index)
 
   vbox->addLayout (topRow);
 
-  // Middle row: 5-step progress bar (Grid > Report > R-Report > RR73 > Logged)
+  // Middle row: 5 step boxes (Grid > Rpt > R-Rpt > RR73 > Log), each carrying its exchange value.
   auto * stepRow = new QHBoxLayout ();
   stepRow->setContentsMargins (0, 0, 0, 0);
   stepRow->setSpacing (2);
   for (int s = 0; s < 5; ++s)
     {
-      auto * lbl = new QLabel (QString::fromLatin1 (kStepShortNames[s]), c.frame);
-      lbl->setAlignment (Qt::AlignCenter);
-      lbl->setFixedHeight (14);
-      lbl->setStyleSheet (QStringLiteral (
-        "QLabel { font-size: 9px; border-radius: 2px; background-color: #d8d8d8; color: #777777; }"));
-      stepRow->addWidget (lbl, 1);
-      c.stepLabels[s] = lbl;
+      auto * box = new StepBox (c.frame);
+      box->setObjectName (QStringLiteral ("jtStepBox%1_%2").arg (index).arg (s));
+      stepRow->addWidget (box, 1);
+      c.stepBoxes[s] = box;
     }
   vbox->addLayout (stepRow);
 
@@ -284,13 +415,6 @@ void MultiQsoSlotStrip::buildCard (int index)
   c.txLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-family: monospace; font-size: 10px; color: #666666; }"));
   vbox->addWidget (c.txLabel);
-
-  // alpha11: partner grid, reports sent/received, and the message after this one.
-  c.infoLabel = new QLabel (QString {}, c.frame);
-  c.infoLabel->setStyleSheet (QStringLiteral (
-    "QLabel { font-family: monospace; font-size: 9px; color: #555555; }"));
-  c.infoLabel->setVisible (false);
-  vbox->addWidget (c.infoLabel);
 
   for (auto * child : c.frame->findChildren<QLabel *> ())
     {
@@ -688,6 +812,7 @@ void MultiQsoSlotStrip::refreshRecent ()
 
 int MultiQsoSlotStrip::slotForWidget (QObject * w) const
 {
+  if (cards_.size () < 3) return -1;   // strip-v2: children built before the cards exist
   for (int i = 0; i < 3; ++i)
     {
       if (w == cards_[i].frame) return i;
@@ -880,43 +1005,42 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
       child->setToolTip (manual ? tip : QString {});
     }
 
+  auto setBoxes = [&] (SlotCardView const& v, bool visible) {
+    for (int k = 0; k < 5; ++k)
+      {
+        auto * box = static_cast<StepBox *> (c.stepBoxes[k]);
+        if (!box) continue;
+        box->setVisible (visible);
+        if (visible) box->set (v.boxes[k], th);
+      }
+  };
+
   if (slot.isEmpty ())
     {
       c.frame->setStyleSheet (QStringLiteral (
         "QFrame { background-color: %1; border: 1px solid %2; border-radius: 3px; }")
         .arg (th.dark ? th.background : QStringLiteral ("#ececec"),
               th.dark ? th.border : QStringLiteral ("#c0c0c0")));
-      c.callLabel->setText (QStringLiteral ("Slot %1: Waiting").arg (index + 1));
+      c.callLabel->setText (QStringLiteral ("Slot %1").arg (index + 1));
       c.callLabel->setStyleSheet (QStringLiteral (
         "QLabel { font-weight: bold; font-size: 11px; color: %1; border: none; background: transparent; }").arg (th.secondary));
-      c.parityLabel->setText (QStringLiteral ("--"));
-      c.parityLabel->setStyleSheet (QStringLiteral (
-        "QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; "
-        "background-color: %1; color: %2; border: none; }").arg (th.step, th.detail));
+      c.parityLabel->setVisible (false);
       c.metaLabel->setText (QString {});
       c.metaLabel->setStyleSheet (QStringLiteral (
         "QLabel { font-size: 10px; color: %1; border: none; background: transparent; }").arg (th.secondary));
-      for (int k = 0; k < 5; ++k)
-        {
-          c.stepLabels[k]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: %1; color: %2; border: none; }")
-            .arg (th.step, th.detail));
-        }
-      if (index == 0 && !cqMessage.empty ())
-        {
-          c.txLabel->setText (QStringLiteral ("TX: %1").arg (QString::fromStdString (cqMessage)));
-        }
+      SlotCardView const v = slotCardView (slot, cqMessage, index, maxTries_);
+      setBoxes (v, false);
+      if (!v.txLine.empty ())
+        c.txLabel->setText (esc (QString::fromStdString (v.txLine)));
       else
-        {
-          c.txLabel->setText (QStringLiteral ("Waiting for caller..."));
-        }
+        c.txLabel->setText (tr ("Waiting for caller"));
       c.txLabel->setStyleSheet (QStringLiteral (
         "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
         .arg (th.secondary));
-      if (c.infoLabel) { c.infoLabel->clear (); c.infoLabel->setVisible (false); }
       return;
     }
 
+  c.parityLabel->setVisible (true);
   bool const isLogged = (slot.step == QsoStep::Logged);
   QString borderCol = isLogged ? QStringLiteral ("#2e7d32")
                     : (slot.neededDxcc ? QStringLiteral ("#c62828") : QStringLiteral ("#4a6fa5"));
@@ -947,8 +1071,8 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
 
   QString callText = esc (QString::fromStdString (slot.call));
   if (isLogged) callText = QStringLiteral ("&#10004; ") + callText;
-  if (slot.neededDxcc) callText += QStringLiteral (" [DXCC]");
-  else if (slot.neededDxccOnBand) callText += QStringLiteral (" [Bnd]");
+  if (slot.neededDxcc) callText += QStringLiteral (" <span style='background-color:#c62828; color:#ffffff;'>&nbsp;DXCC&nbsp;</span>");
+  else if (slot.neededDxccOnBand) callText += QStringLiteral (" <span style='background-color:#2f5d99; color:#ffffff;'>&nbsp;BND&nbsp;</span>");
   if (slot.manualDupe) callText += QStringLiteral (" <span style='background-color:#c62828; color:#ffffff;'>&nbsp;DUPE&nbsp;</span>");
   if (slot.paused) callText += QStringLiteral (" <span style='background-color:#8a4f00; color:#ffffff;'>&nbsp;PAUSED&nbsp;</span>");
   c.callLabel->setText (callText);
@@ -962,86 +1086,55 @@ void MultiQsoSlotStrip::applyCardState (int index, QsoSlot const& slot, std::str
     ? QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #1565c0; color: #ffffff; border: none; }")
     : QStringLiteral ("QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; padding: 1px 2px; background-color: #a34700; color: #ffffff; border: none; }"));
 
-  QString meta = QString::fromStdString (slot.country);
+  QString meta = esc (QString::fromStdString (slot.country));
+  auto addBit = [&meta] (QString const& bit) {
+    if (!meta.isEmpty ()) meta += QStringLiteral (" \u00b7 ");
+    meta += bit;
+  };
   if (slot.distanceKm > 0.5)
     {
       int d = useMiles_
         ? static_cast<int> (std::lround (slot.distanceKm * 0.621371))
         : static_cast<int> (std::lround (slot.distanceKm));
-      if (!meta.isEmpty ()) meta += QStringLiteral (" \u00b7 ");
-      meta += QStringLiteral ("%1%2").arg (d).arg (useMiles_ ? QStringLiteral ("mi") : QStringLiteral ("km"));
+      addBit (QStringLiteral ("%1%2").arg (d).arg (useMiles_ ? QStringLiteral ("mi") : QStringLiteral ("km")));
     }
+  if (slot.snr > -60)
+    {
+      addBit (esc (QString::fromStdString (stripMinus (formatSnrReport (slot.snr)))));
+    }
+  int const hz = slot.txFreqHz > 0 ? slot.txFreqHz : slot.freqHz;
+  if (hz > 0) addBit (QStringLiteral ("%1 Hz").arg (hz));
   c.metaLabel->setText (meta);
   c.metaLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-size: 10px; color: %1; border: none; background: transparent; }")
     .arg (th.detail));
 
-  int const stepNum = static_cast<int> (slot.step); // 1..5
-  for (int s = 0; s < 5; ++s)
+  SlotCardView const v = slotCardView (slot, cqMessage, index, maxTries_);
+  setBoxes (v, true);
+  for (int k = 0; k < 5; ++k)
     {
-      int const idx1 = s + 1;
-      if (idx1 < stepNum)
+      QString tip;
+      switch (k)
         {
-          c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: #a5d6a7; color: #123f16; border: none; }"));
+        case 0: tip = tr ("Their grid"); break;
+        case 1: tip = tr ("Report we sent"); break;
+        case 2: tip = tr ("Report we received"); break;
+        case 3: tip = tr ("RR73 / RRR / 73"); break;
+        default: tip = tr ("Logged (UTC)"); break;
         }
-      else if (idx1 == stepNum)
-        {
-          c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; font-weight: bold; border-radius: 2px; background-color: #2e7d32; color: #ffffff; border: none; }"));
-        }
-      else
-        {
-          c.stepLabels[s]->setStyleSheet (QStringLiteral (
-            "QLabel { font-size: 9px; border-radius: 2px; background-color: %1; color: %2; border: none; }")
-            .arg (th.step, th.detail));
-        }
+      c.stepBoxes[k]->setToolTip (tip);
     }
 
-  QString txText;
-  if (slot.paused)
-    {
-      txText = QStringLiteral ("Paused (right-click to resume)");
-    }
-  else if (!slot.nextTxMessage.empty ())
-    {
-      txText = QStringLiteral ("TX: %1  (try %2/3)")
-                 .arg (QString::fromStdString (slot.nextTxMessage))
-                 .arg (slot.tries);
-    }
-  else if (isLogged)
-    {
-      txText = QStringLiteral ("Logged (%1 / %2)")
-                 .arg (QString::fromStdString (slot.rptSent), QString::fromStdString (slot.rptRcvd));
-    }
-  else
-    {
-      txText = QStringLiteral ("(idle)");
-    }
-  c.txLabel->setText (txText);
+  c.txLabel->setText (esc (QString::fromStdString (v.txLine)));
   c.txLabel->setStyleSheet (QStringLiteral (
     "QLabel { font-family: monospace; font-size: 10px; color: %1; border: none; background: transparent; }")
-    .arg (th.text));
+    .arg (slot.paused ? th.attention : th.text));
+}
 
-  if (c.infoLabel)
-    {
-      QStringList bits;
-      bits << (slot.grid.empty () ? QStringLiteral ("Grid --")
-                                  : QStringLiteral ("Grid %1").arg (esc (QString::fromStdString (slot.grid))));
-      bits << QStringLiteral ("S %1 / R %2")
-                .arg (slot.rptSent.empty () ? QStringLiteral ("--") : esc (QString::fromStdString (slot.rptSent)),
-                      slot.rptRcvd.empty () ? QStringLiteral ("--") : esc (QString::fromStdString (slot.rptRcvd)));
-      QString const myCall = QString::fromStdString (slot.nextTxMessage).simplified ().section (' ', 1, 1);
-      std::string const following = myCall.isEmpty () ? std::string {}
-                                                     : followingTxMessage (slot, myCall.toStdString ());
-      if (!following.empty () && !slot.paused)
-        bits << QStringLiteral ("Next: %1").arg (esc (QString::fromStdString (following)));
-      c.infoLabel->setText (bits.join (QStringLiteral ("  ·  ")));
-      c.infoLabel->setStyleSheet (QStringLiteral (
-        "QLabel { font-family: monospace; font-size: 9px; color: %1; border: none; background: transparent; }")
-        .arg (th.detail));
-      c.infoLabel->setVisible (true);
-    }
+void MultiQsoSlotStrip::setMaxTries (int maxTries)
+{
+  maxTries_ = std::max (1, maxTries);
+  if (hasSlots_) updateSlots (lastSlots_, lastCq_);
 }
 
 } // namespace omnijt

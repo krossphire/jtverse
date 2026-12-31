@@ -24,6 +24,7 @@ class QDragMoveEvent;
 class QEvent;
 class QDropEvent;
 class QPushButton;
+class QWidget;
 
 namespace omnijt {
 
@@ -72,6 +73,9 @@ public:
   // Test/screenshot helper: stop timers so a flash stays visible.
   void freezeTimersForShot ();
 
+  // strip-v2: try limit shown in the current step box badge (default 3).
+  void setMaxTries (int maxTries);
+
 Q_SIGNALS:
   void dropSlotRequested (int slot);
   void pauseSlotRequested (int slot);
@@ -93,7 +97,7 @@ private:
     QLabel * callLabel = nullptr;
     QLabel * parityLabel = nullptr;
     QLabel * metaLabel = nullptr;
-    QLabel * stepLabels[5] = {};
+    QWidget * stepBoxes[5] = {};   // strip-v2: painted step boxes carrying exchange data
     QLabel * txLabel = nullptr;
     QLabel * infoLabel = nullptr;   // alpha11: grid, reports, next message
   };
@@ -167,6 +171,7 @@ private:
   std::string lastCq_;
   bool hasSlots_ = false;
   bool refreshingTheme_ = false;
+  int maxTries_ = 3;
 };
 
 } // namespace omnijt
