@@ -66,7 +66,7 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 # project information
 #
 ## // Z
-include (omnijt/omnijt.cmake) # JTverse hook
+include (jtverse/cmake/jtverse.cmake) # JTverse hook
 set (PROJECT_BUNDLE_NAME "${OMNIJT_APP_NAME}")
 set (PROJECT_VENDOR "SQ9FVE")
 set (PROJECT_CONTACT "SQ9FVE")

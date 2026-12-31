@@ -5,7 +5,7 @@
 #include <QPointer>
 
 #include "Audio/AudioDevice.hpp"
-#include "omnijt/ModulatorHook.hpp" // JTverse hook
+#include "jtverse/hooks/ModulatorHook.hpp" // JTverse hook
 
 class SoundOutput;
 

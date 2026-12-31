@@ -98,7 +98,7 @@
 #include "SampleDownloader.hpp"
 #include "Audio/BWFFile.hpp"
 #include "MultiSettings.hpp"
-#include "widgets/AlphaMainWindow.hpp" // JTverse hook
+#include "jtverse/hooks/MainWindowBridge.hpp" // JTverse hook
 #include "validators/MaidenheadLocatorValidator.hpp"
 #include "validators/CallsignValidator.hpp"
 #include "EqualizationToolsDialog.hpp"

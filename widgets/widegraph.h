@@ -8,7 +8,7 @@
 #include <QHash>
 #include <QVariant>
 #include "WFPalette.hpp"
-#include "omnijt/Alpha11Tx.hpp"
+#include "jtverse/src/TxWaveformHandoff.hpp"
 
 #define MAX_SCREENSIZE 2048
 

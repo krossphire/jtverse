@@ -1,5 +1,5 @@
 #include "widegraph.h"
-#include "omnijt/Alpha11Ui.hpp"
+#include "jtverse/src/DisplayRules.hpp"
 
 #include <algorithm>
 #include <QApplication>

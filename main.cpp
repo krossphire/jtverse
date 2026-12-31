@@ -46,7 +46,7 @@
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
 #include "MultiSettings.hpp"
-#include "omnijt/SettingsImport.hpp"
+#include "jtverse/src/SettingsImport.hpp"
 #include "widgets/mainwindow.h"
 #include "commons.h"
 #include "lib/init_random_seed.h"

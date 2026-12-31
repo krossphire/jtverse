@@ -14,7 +14,7 @@
 #include <QVector>
 #include <QColor>
 #include <QToolTip>
-#include "omnijt/PlotterOverlay.hpp" // JTverse hook
+#include "jtverse/hooks/PlotterOverlay.hpp" // JTverse hook
 
 #define VERT_DIVS 7	//specify grid screen divisions
 #define HORZ_DIVS 20
