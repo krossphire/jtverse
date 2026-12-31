@@ -290,7 +290,14 @@ namespace omnijt
     double const clampedDbfs = std::min (config.targetPeakDbfs, -0.1);
     res.targetPeakLinear = std::pow (10.0, clampedDbfs / 20.0);
     // Constant per-stream level: fixed by maxQsos, NOT by active stream count.
-    res.perStreamGain = res.targetPeakLinear / static_cast<double> (res.maxQsos);
+    int levelDiv = res.maxQsos;
+    if (config.levelDivisor >= 1 && config.levelDivisor <= kMaxStreams)
+      {
+        levelDiv = config.levelDivisor;
+        // Peak bound: the divisor is never below the number of streams sent.
+        if (levelDiv < static_cast<int> (streams.size ())) levelDiv = static_cast<int> (streams.size ());
+      }
+    res.perStreamGain = res.targetPeakLinear / static_cast<double> (levelDiv);
     res.perStreamPowerRelSingleDb = 20.0 * std::log10 (res.perStreamGain / res.targetPeakLinear);
     res.numStreams = static_cast<int> (streams.size ());
 

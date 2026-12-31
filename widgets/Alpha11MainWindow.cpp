@@ -263,6 +263,11 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
     return false;
   if (txMsgs.empty () || txMsgs == m_mqTx.messages)
     return false;
+  // tweaks: never change the per-stream level mid-period. If this period was
+  // built at the 2-stream level and the late pass would add a third stream,
+  // keep the current waveform; the third station goes out next period.
+  if (m_mqTx.cfg.levelDivisor == 2 && m_mqTx.cfg.maxQsos == 3 && txMsgs.size () > 2)
+    return false;
 
   bool const isFt4 = (mw->m_mode == "FT4");
   double const periodSec = isFt4 ? 7.5 : 15.0;
