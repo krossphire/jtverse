@@ -2,8 +2,6 @@ name: JTverse Windows release
 
 on:
   push:
-    # Manual dispatch requires this workflow on the default branch.
-    branches: [ci-release]
     tags:
       - 'v*'
   workflow_dispatch:
