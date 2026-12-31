@@ -1,3 +1,4 @@
+#include <QTimer>
 // JTverse, GPL-3, derived from WSJT-X/WSJT-Z
 // alpha11 MainWindow wiring: per-stream waterfall TX markers and mid-TX retuning.
 
@@ -176,7 +177,7 @@ bool omnijt::MainWindowBridge::jtverseRetuneMultiTx (int n, omnijt::Frequency ba
     }
   else
     {
-      m_mqTx.pendingSince = QDateTime::currentMSecsSinceEpoch ();
+      m_mqTx.pendingClock.restart ();   // M2: monotonic, immune to wall-clock steps
       if (!m_mqTxTimer.isActive ()) m_mqTxTimer.start ();
     }
   jtverseUpdateTxMarkers ();
@@ -190,8 +191,8 @@ void omnijt::MainWindowBridge::jtversePollMultiTxRetune ()
       m_mqTxTimer.stop ();
       return;
     }
-  qint64 const elapsed = QDateTime::currentMSecsSinceEpoch () - m_mqTx.pendingSince;
-  if (omnijt::multiTxHandoff ().isSilentForRig () || elapsed >= 250 || elapsed < 0)
+  qint64 const elapsed = m_mqTx.pendingClock.isValid () ? m_mqTx.pendingClock.elapsed () : 0;
+  if (omnijt::multiTxHandoff ().isSilentForRig () || elapsed >= 250)
     {
       m_mqTxTimer.stop ();
       jtverseCommitMultiTxRetune ();
@@ -254,6 +255,41 @@ void omnijt::MainWindowBridge::jtverseFlushMultiTxEcho ()
     }
 }
 
+// M3: a late end-of-QSO decode freed the last slot that was transmitting, so
+// nothing is left to send this period. Fade the running multi-stream audio to
+// silence (10 ms raised-cosine, via a silent replacement waveform) and stop TX
+// once the audio is silent, instead of keying the rig for the rest of the
+// period with a stale RR73.
+void omnijt::MainWindowBridge::jtverseStopActiveMultiTxIfNothingLeft ()
+{
+#if !OMNIJT_RX_ONLY
+  if (!m_mqTx.active || m_mqTx.pending || !m_useMultiStreamSentinelThisPeriod || mw->m_tune) return;
+  bool const isFt4 = (mw->m_mode == "FT4");
+  double const periodSec = isFt4 ? 7.5 : 15.0;
+  double const nowSec = static_cast<double> (QDateTime::currentMSecsSinceEpoch ()) / 1000.0;
+  double const secInPeriod = std::fmod (nowSec, periodSec);
+  if (!omnijt::canSwapLateMultiTx (mw->m_transmitting, secInPeriod, periodSec, isFt4)) return;
+
+  std::size_t const n = (mw->m_mode == "FT4")
+    ? static_cast<std::size_t> (omnijt::MultiStreamTx::kFt4Samples)
+    : static_cast<std::size_t> (omnijt::MultiStreamTx::kFt8Samples);
+  omnijt::multiTxHandoff ().publish (std::vector<float> (n, 0.0f), false);
+  m_mqTx.messages.clear ();
+  m_mqEchoStreams.clear ();
+  m_multiTxStreams = 0;
+  m_pendingMultiStreamTxMsgs.clear ();
+  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (0);
+  jtverseUpdateTxMarkers ();
+
+  // Stop after the fade-out (10 ms) plus margin; poll the modulator if needed.
+  QTimer::singleShot (60, mw, [this] () {
+    if (!m_mqTx.active) return;
+    mw->m_tx_when_ready = false;
+    mw->stopTx ();
+  });
+#endif
+}
+
 // alpha14 item 5: when a late decode pass advances a slot after PTT/waveform prep,
 // rebuild the multi-stream waveform and hand it off lock-free via MultiTxHandoff.
 bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::string> const& txMsgs)
@@ -293,7 +329,8 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
     {
       auto const slotIds = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
       swapCfg.streamScales = m_reportComp.weightsForLateSwap (txMsgs, slotIds);
-      m_reportComp.noteTransmitted (txMsgs, swapCfg.streamScales);
+      m_reportComp.noteTransmitted (txMsgs, omnijt::ReportCompensation::appliedScales (
+        swapCfg.streamScales, txMsgs.size ()));   // M1: record the level actually sent
     }
   else swapCfg.streamScales.clear ();
   auto res = omnijt::MultiStreamTx::generate (audio, swapCfg);
@@ -530,7 +567,14 @@ void omnijt::MainWindowBridge::jtverseClearSlotsOnContextChange (QString const& 
   if (!hadWork) return;
 
   bool const manualMulti = !mw->ui->cbAutoCQ->isChecked () && !mw->ui->cbAutoCall->isChecked ();
-  if (mw->m_transmitting || mw->m_tx_when_ready) mw->stopTx2 ();
+  // H4: stopTx2() only lowers CAT PTT; it leaves the Modulator streaming audio
+  // (and VOX / audio-keyed rigs transmitting) until the period ends. stopTx()
+  // also stops the Modulator.
+  if (mw->m_transmitting || mw->m_tx_when_ready)
+    {
+      mw->m_tx_when_ready = false;
+      mw->stopTx ();
+    }
   else jtverseEndMultiTx ();
   if (manualMulti && mw->m_auto) mw->auto_tx_mode (false);
   m_useMultiStreamSentinelThisPeriod = false;
@@ -778,7 +822,25 @@ void omnijt::MainWindowBridge::jtverseMaybePlaceTx ()
 void omnijt::MainWindowBridge::jtverseFinishWrapUp ()
 {
   m_multiQsoSequencer.cancelWrapUp ();
+  // H3: auto_tx_mode(false) is a no-op while Auto CQ is checked (stock WSJT-Z),
+  // so disarm Enable Tx the way Halt Tx does.
   if (mw->m_auto) mw->auto_tx_mode (false);
+  if (mw->ui->autoButton->isChecked () || mw->m_auto)
+    {
+      mw->ui->autoButton->setChecked (false);
+      mw->on_autoButton_clicked (false);
+    }
+  // H3: hold new automatic calls until the operator turns Enable Tx back on.
+  // Auto Call would otherwise re-arm Enable Tx on the next decoded CQ.
+  m_wrapUpHold = true;
+#if !OMNIJT_RX_ONLY
+  // A late 73 can free the last slot after PTT is already up.
+  if (mw->m_transmitting || mw->m_tx_when_ready)
+    {
+      mw->m_tx_when_ready = false;
+      mw->stopTx ();
+    }
+#endif
   m_pendingMultiStreamTxMsgs.clear ();
   m_mqPendingSlots.clear ();
   if (m_multiQsoStrip)

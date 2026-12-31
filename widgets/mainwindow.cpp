@@ -5946,7 +5946,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                                          true); // highlight dxGridEntry
             }
 
-            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress && !m_jtv->jtverseSingleAuto ()) { // JTVERSE-HOOK: mainwindow
+            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress && !m_jtv->jtverseAutomationOwns ()) { // JTVERSE-HOOK: mainwindow
               QString messagePriority = ui->decodedTextBrowser->CQPriority();
               if (messagePriority != "") {
                 if (messagePriority == "New Call on Band"
@@ -6003,7 +6003,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                               .arg(for_us).arg(m_bCallingCQ).arg(m_bAutoReply).arg(bProcessMsgNormally).arg(decodedtext.string()));
 
             // Z
-            if(!m_jtv->jtverseSingleAuto () && bProcessMsgNormally && !isFiltered) { // JTVERSE-HOOK: mainwindow
+            if(!m_jtv->jtverseAutomationOwns () && bProcessMsgNormally && !isFiltered) { // JTVERSE-HOOK: mainwindow
               m_bDoubleClicked=true;
               m_bAutoReply = true;
               processMessage (decodedtext);
@@ -6012,7 +6012,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                     .arg(isFiltered).arg(parts[5]).arg(parts.size() > 6 ? parts[6] : QString()).arg(m_baseCall));
             }
 
-            if(!m_jtv->jtverseSingleAuto () and !bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") { // JTVERSE-HOOK: mainwindow
+            if(!m_jtv->jtverseAutomationOwns () and !bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") { // JTVERSE-HOOK: mainwindow
               QString deCall;
               QString deGrid;
               decodedtext.deCallAndGrid(/*out*/deCall,deGrid);
@@ -6222,7 +6222,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
 //
 void MainWindow::auto_sequence (DecodedText const& message, unsigned start_tolerance, unsigned stop_tolerance)
 {
-  if (m_jtv->jtverseMultiOwns ()) return; // JTVERSE-HOOK: mainwindow
+  if (m_jtv->jtverseMultiOwns () || (m_jtv->jtverseAutomationOwns () && !m_jtv->jtverseSingleAuto ())) return; // JTVERSE-HOOK: mainwindow
   auto const& message_words = message.messageWords ();
   if (m_zdebug) {
     log(QString("auto_sequence: msg=%1 isStd=%2 m_auto=%3 cbAutoSeq=%4 cbAutoCQ=%5 cbAutoCall=%6 autoButton=%7 m_bCallingCQ=%8 m_bAutoReply=%9 m_QSOProgress=%10 m_transmitting=%11 lastCall=%12")
@@ -6462,7 +6462,7 @@ void MainWindow::auto_sequence (DecodedText const& message, unsigned start_toler
         if (m_zdebug) log(": m_hiscall: " + m_hisCall);
         if (m_zdebug) log(": m_lastcall: " + m_lastCall);
 
-        if (!m_jtv->jtverseSingleAuto ()) { // JTVERSE-HOOK: mainwindow
+        if (!m_jtv->jtverseAutomationOwns ()) { // JTVERSE-HOOK: mainwindow
           processMessage (message); // JTVERSE-HOOK: mainwindow
           if (!ui->dxCallEntry->text().isEmpty()) auto_tx_mode(true); // JTVERSE-HOOK: mainwindow
         } // JTVERSE-HOOK: mainwindow
@@ -6915,7 +6915,7 @@ void MainWindow::guiUpdate()
         }
 
         if(m_mode=="FT8") {
-          if(m_jtv->shouldUseMultiSentinel ()) { itone[0] = 0; } else // JTVERSE-HOOK: mainwindow
+          if(m_jtv->shouldUseMultiSentinel ()) { itone[0] = 0; } else { // JTVERSE-HOOK: mainwindow
           if(SpecOp::FOX==m_specOp and ui->tabWidget->currentIndex()==1) {
             foxTxSequencer();
           } else {
@@ -6954,8 +6954,9 @@ void MainWindow::guiUpdate()
               }
             }
           }
+          } // JTVERSE-HOOK: mainwindow (end multi-sentinel else)
         }
-        if(m_jtv->shouldUseMultiSentinel (true)) { itone[0] = 0; } else // JTVERSE-HOOK: mainwindow
+        if(m_jtv->shouldUseMultiSentinel (true)) { itone[0] = 0; } else { // JTVERSE-HOOK: mainwindow
         if(m_mode=="FT4" or m_mode=="FT2") {
           int ichk=0;
           char ft4msgbits[77];
@@ -6971,6 +6972,7 @@ void MainWindow::guiUpdate()
           gen_ft4wave_(const_cast<int *>(itone),&nsym,&nsps,&fsample,&f0,foxcom_.wave,
                        foxcom_.wave,&icmplx,&nwave);
         }
+        } // JTVERSE-HOOK: mainwindow (end multi-sentinel else)
         if(m_mode=="FST4" or m_mode=="FST4W") {
           int ichk=0;
           int iwspr=0;
@@ -7099,7 +7101,7 @@ void MainWindow::guiUpdate()
           if (m_zdebug) log(QString("send 73 log trigger: m_QSOProgress=%1 m_sentFirst73=%2").arg(m_QSOProgress).arg(m_sentFirst73));
           logQSOTimer.start(0);
         }
-      else
+      else if (!m_jtv->multiOwnsThisPeriod ())   // JTVERSE-HOOK: mainwindow (M5: stream 1 RR73/73 must not disarm Enable Tx for the other slots)
         {
           cease_auto_Tx_after_QSO ();
         }
@@ -15786,7 +15788,7 @@ void MainWindow::ZProcess ()
     if (m_zdebug) log("ZProcess: m_hiscall: " + m_hisCall);
     if (m_zdebug) log("ZProcess: m_lastcall: " + m_lastCall);
 
-    if (!m_jtv->jtverseSingleAuto () && !ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked()) // JTVERSE-HOOK: mainwindow
+    if (!m_jtv->jtverseAutomationOwns () && !ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked()) // JTVERSE-HOOK: mainwindow
             && !m_priorityCall.isNull() && !m_priorityCall.isEmpty()
             && m_lastCall != m_priorityCall && (ui->dxCallEntry->text().isEmpty() || ui->dxCallEntry->text() == m_priorityCall)) {
         tx_watchdog(false);

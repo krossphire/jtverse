@@ -1856,7 +1856,7 @@ install (DIRECTORY
 # Without these Qt's QSslSocket reports "TLS initialization failed" and
 # PSKReporter spotting fails. Mirrors wsjtx-orig.
 if (WIN32)
-  # Bundle OpenSSL runtime DLLs from the build environment.
+  # Bundle OpenSSL runtime DLLs from the build environment.  JTVERSE-HOOK: cmakelists-openssl
   # Qt's QSslSocket loads OpenSSL by filename at runtime; the names depend
   # on what Qt was built against (libssl-1_1*.dll for older Qt-on-OpenSSL-1.1,
   # libssl-3-x64.dll for current MSYS2 Qt-on-OpenSSL-3). Glob whatever the

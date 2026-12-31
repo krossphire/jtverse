@@ -118,7 +118,11 @@ void omnijt::MainWindowBridge::setupAlpha4 ()
             && !mw->ui->cbAutoCQ->isChecked () && !mw->ui->cbAutoCall->isChecked ())
           {
             if (mw->m_auto) mw->auto_tx_mode (false);
-            if (mw->m_transmitting || mw->m_tx_when_ready) mw->stopTx2 ();
+            if (mw->m_transmitting || mw->m_tx_when_ready)
+              {
+                mw->m_tx_when_ready = false;
+                mw->stopTx ();   // H4: also stop the Modulator, not just CAT PTT
+              }
             m_pendingMultiStreamTxMsgs.clear ();
             m_mqSession = false;
           }
@@ -157,7 +161,11 @@ void omnijt::MainWindowBridge::setupAlpha4 ()
             && !mw->ui->cbAutoCQ->isChecked () && !mw->ui->cbAutoCall->isChecked ())
           {
             if (mw->m_auto) mw->auto_tx_mode (false);
-            if (mw->m_transmitting || mw->m_tx_when_ready) mw->stopTx2 ();
+            if (mw->m_transmitting || mw->m_tx_when_ready)
+              {
+                mw->m_tx_when_ready = false;
+                mw->stopTx ();   // H4: also stop the Modulator, not just CAT PTT
+              }
             m_pendingMultiStreamTxMsgs.clear ();
             m_mqSession = false;
           }
@@ -510,6 +518,21 @@ bool omnijt::MainWindowBridge::jtverseSingleAuto () const
     && mw->m_specOp == Configuration::SpecialOperatingActivity::NONE;
 }
 
+// H3: after Wrap Up finishes, Enable Tx is off and stays off. Auto Call would
+// otherwise pick the next CQ and call auto_tx_mode(true). The hold ends when
+// Enable Tx is seen on again before this decode pass (operator re-armed it),
+// or when a manual multi-QSO session starts.
+bool omnijt::MainWindowBridge::jtverseWrapUpHoldActive ()
+{
+  if (!m_wrapUpHold) return false;
+  if (mw->m_auto)
+    {
+      m_wrapUpHold = false;
+      return false;
+    }
+  return true;
+}
+
 void omnijt::MainWindowBridge::jtverseReleaseSingle ()
 {
   mw->clearDX ();
@@ -546,6 +569,7 @@ void omnijt::MainWindowBridge::jtverseRunSingleAuto ()
   bool const autoCq = mw->ui->cbAutoCQ->isChecked ();
   // Do not restart Auto CQ after the operator has disabled Enable Tx.
   if (autoCq && !mw->m_auto) return;
+  if (jtverseWrapUpHoldActive ()) return;   // H3: Wrap Up finished; wait for Enable Tx
   if (mw->logQSOTimer.isActive ()) return;
 
   QString current = mw->ui->dxCallEntry->text ().trimmed ();
@@ -691,6 +715,21 @@ void omnijt::MainWindowBridge::jtverseRunSingleAuto ()
   m_singleAutoCall = selected;
   mw->tx_watchdog (false);
   if (!mw->m_auto || !wasAuto) mw->auto_tx_mode (true);
+}
+
+// H2: at Max QSOs 2-3 jtverseSingleAuto() is false, so the stock WSJT-Z hooks
+// that only tested it let ZProcess() / auto_sequence() / callsignFiltered()
+// run their own Auto Call logic and call auto_tx_mode(true), e.g. after Halt Tx
+// or in the first period after startup or a band change (before m_mqSession).
+bool omnijt::MainWindowBridge::jtverseAutomationOwns () const
+{
+  if (jtverseSingleAuto ()) return true;
+  if (!m_multiQsoSequencer.multiQsoPathActive ()) return false;
+  if (mw->m_mode != "FT8" && mw->m_mode != "FT4") return false;
+  if (mw->m_specOp != omnijt::SpecOp::NONE) return false;
+  if (mw->ui->cb_autoCallNext->isChecked ()) return false;   // stock Pounce keeps its own handling
+  return mw->ui->cbAutoCQ->isChecked () || mw->ui->cbAutoCall->isChecked ()
+    || m_mqSession || m_multiQsoSequencer.hasMultiQsoWork ();
 }
 
 // ---------------------------------------------------------------------------

@@ -325,6 +325,7 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
 //Here's where we transmit from a precomputed wave[] array:
           if(m_tuning and m_jtv.twoToneActive ()) { // JTVERSE-HOOK: modulator
             sample=m_jtv.nextTwoToneSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])), m_amp, m_tuning); // JTVERSE-HOOK: modulator
+            if (m_jtv.twoToneFadeFinished ()) { m_amp = 0.0; break; } // JTVERSE-HOOK: modulator (H1: end in silence, go idle below)
           } else if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) { // JTVERSE-HOOK: modulator
             m_amp=32767.0;
             if (m_jtv.isMultiStreamSentinel (m_toneSpacing)) // JTVERSE-HOOK: modulator

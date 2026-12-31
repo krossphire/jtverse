@@ -127,7 +127,15 @@ namespace omnijt
       {
         std::lock_guard<std::mutex> l (mu_);
         old.swap (published_);
+        // M2: keep any buffer the audio thread may still hold (use_count > 1),
+        // so cur_.reset() on the audio thread never frees it there.
+        std::vector<Wave> stillShared;
+        for (auto& w : keep_)
+          {
+            if (w && w.use_count () > 1) stillShared.push_back (w);
+          }
         oldKeep.swap (keep_);
+        keep_.swap (stillShared);
         started_ = false;
         ended_ = false;
         hold_ = false;

@@ -95,6 +95,9 @@ public:
   void clear ()
   {
     m_lastLevel.clear ();
+    m_prevLevel.clear ();
+    m_prevHaveCq = false;
+    m_lateBaseline = false;
     m_norm.clear ();
     m_partner.clear ();
     m_events.clear ();
@@ -113,9 +116,13 @@ public:
     double report = static_cast<double> (db);
     if (report < kReportFloorDb) report = kReportFloorDb;
     double level = 0.0;
-    auto it = m_lastLevel.find (call);
-    if (it != m_lastLevel.end ()) level = it->second;
-    else if (m_haveCq) level = m_cqLevel;
+    // M1: a late decode pass can arrive after the next TX has started and
+    // recorded its new levels. The partner's report refers to the TX before
+    // that, so normalize against the levels of the previous TX period.
+    auto const& levels = m_lateBaseline ? m_prevLevel : m_lastLevel;
+    auto it = levels.find (call);
+    if (it != levels.end ()) level = it->second;
+    else if (m_lateBaseline ? m_prevHaveCq : m_haveCq) level = m_lateBaseline ? m_prevCqLevel : m_cqLevel;
     m_norm[call] = report - level;
   }
 
@@ -152,6 +159,16 @@ public:
     st.lastRxKind = kind;
     st.txSinceLastRx = false;
   }
+
+  // M1: call before noteTransmitted() at the start of each TX period.
+  void beginTxPeriod ()
+  {
+    m_prevLevel = m_lastLevel;
+    m_prevHaveCq = m_haveCq;
+    m_prevCqLevel = m_cqLevel;
+  }
+
+  void setLateBaseline (bool on) { m_lateBaseline = on; }
 
   void noteDecode (DecodedInput const& d, std::string const& myCall)
   {
@@ -393,10 +410,34 @@ public:
           scales[i] = 1.0;
         sum += scales[i];
       }
-    if (m_period.total > 0.0 && sum > m_period.total + 1e-9)
+    // M1: the amplitude budget follows the stream count actually sent after
+    // the swap (the period total was the count at period start). Adding a
+    // stream must not push existing streams below the cap, and dropping one
+    // must not leave the sum above the new count.
+    double const target = static_cast<double> (messages.size ());
+    if (target > 0.0 && sum > 0.0 && std::fabs (sum - target) > 1e-9)
       {
-        double const f = m_period.total / sum;
+        double const f = target / sum;
         for (double& s : scales) s *= f;
+      }
+    // Keep every stream inside the cap that applied to this period.
+    double const cap = m_lastDecision.escalated ? kEscalatedCapDb : kStandardCapDb;
+    double const hi = std::pow (10.0, cap / 20.0);
+    double const lo = std::pow (10.0, -cap / 20.0);
+    for (double& s : scales) s = std::min (hi, std::max (lo, s));
+    return scales;
+  }
+
+  // M1: the scales MultiStreamTx::generate() actually applies: a sum above the
+  // stream count is scaled back to it.
+  static std::vector<double> appliedScales (std::vector<double> scales, std::size_t streams)
+  {
+    double sum = 0.0;
+    for (double s : scales) sum += (s > 0.0 && std::isfinite (s)) ? s : 1.0;
+    double const n = static_cast<double> (streams);
+    if (sum > n && sum > 0.0)
+      {
+        for (double& s : scales) s = ((s > 0.0 && std::isfinite (s)) ? s : 1.0) * n / sum;
       }
     return scales;
   }
@@ -538,6 +579,10 @@ private:
   bool m_haveCq {false};
   double m_cqLevel {0.0};
   std::map<std::string, double> m_lastLevel;
+  std::map<std::string, double> m_prevLevel;   // M1: levels sent in the TX period before the current one
+  bool m_prevHaveCq {false};
+  double m_prevCqLevel {0.0};
+  bool m_lateBaseline {false};
   std::map<std::string, double> m_norm;
   std::map<std::string, PartnerState> m_partner;
   std::vector<CompensationEvent> m_events;

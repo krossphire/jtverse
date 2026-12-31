@@ -1,5 +1,5 @@
 <!-- JTVERSE-HOOK: readme-intro -->
-# JTverse 0.1.0-alpha15 (Unofficial Multi-QSO Fork of WSJT-Z)
+# JTverse 0.1.0-alpha16 (Unofficial Multi-QSO Fork of WSJT-Z)
 
 **JTverse** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.24, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding up to 3 simultaneous FT8/FT4 QSOs per T/R period. See [jtverse/docs/README.md](jtverse/docs/README.md) for warnings, install steps, and release details, [NOTICE.md](NOTICE.md) for attribution, and [UPSTREAM.md](UPSTREAM.md) for upstream sync workflow.
 <!-- JTVERSE-HOOK: readme-intro-end -->
@@ -97,6 +97,7 @@ The vast majority of the code is created and copyrighted by the WSJT Development
 ## Credits
 
 - **WSJT Development Group** — Joe Taylor K1JT and contributors — for WSJT-X, the upstream project this fork is built on
+<!-- JTVERSE-HOOK: readme-credit -->
 - **SQ9FVE and contributors** — for [WSJT-Z](https://github.com/sq9fve/wsjt-z), on which JTverse is based
 - **JTDX team** — for the multi-threaded FT8 decoder enhancements that informed the WSJT-Z decoder pipeline
 - **JTSDK** — for the Windows build environment

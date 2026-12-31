@@ -191,6 +191,7 @@ namespace omnijt
     for (int i = 0; i < n; ++i)
       {
         double const s = double (res.waveFloat[std::size_t (i)]);
+        if (!std::isfinite (s)) { ++clipped; res.wavePcm16[std::size_t (i)] = 0; continue; }   // L1
         if (s > 1.0 || s < -1.0) ++clipped;
         double const q = std::round (s * 32767.0 + (u01 (st) - u01 (st)));
         res.wavePcm16[std::size_t (i)] = int16_t (q > 32767.0 ? 32767.0 : (q < -32768.0 ? -32768.0 : q));

@@ -16,7 +16,11 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QUuid>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <algorithm>
+#include <cstdio>
 
 #include "wsjtx_config.h"
 
@@ -84,19 +88,23 @@ namespace omnijt
       tmp.close ();
 
       // Replace destination atomically (breaks hard links instead of mutating upstream inode).
-      if (QFileInfo::exists (dstPath))
-        {
-          if (!QFile::remove (dstPath))
-            {
-              if (errOut) *errOut = QStringLiteral ("Could not replace destination file: %1").arg (dstPath);
-              QFile::remove (tmpPath);
-              return false;
-            }
-        }
-      if (!QFile::rename (tmpPath, dstPath))
+      // M6: on Windows, rename over an existing file fails, and remove-then-rename
+      // left a window with no destination; a failed rename then deleted the temp
+      // file too. MoveFileExW replaces in one step. On failure the previous
+      // destination is intact and the temp file is kept only if it is not.
+      bool moved = false;
+#ifdef Q_OS_WIN
+      moved = MoveFileExW (reinterpret_cast<LPCWSTR> (tmpPath.utf16 ()),
+                           reinterpret_cast<LPCWSTR> (dstPath.utf16 ()),
+                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+      // POSIX rename replaces an existing destination atomically.
+      moved = ::rename (QFile::encodeName (tmpPath).constData (), QFile::encodeName (dstPath).constData ()) == 0;
+#endif
+      if (!moved)
         {
           if (errOut) *errOut = QStringLiteral ("Could not move temp file into place: %1").arg (dstPath);
-          QFile::remove (tmpPath);
+          if (QFileInfo::exists (dstPath)) QFile::remove (tmpPath);
           return false;
         }
       return true;

@@ -757,7 +757,13 @@ void testReportCompensation ()
     check (std::abs (same[0] - d.scale[0]) < 1e-12 && std::abs (same[1] - d.scale[1]) < 1e-12,
            "late swap: same streams keep stored weights");
     auto added = c.weightsForLateSwap ({"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -12"}, {1, 2, 3});
-    check (sumOf (added) <= 2.0 + 1e-9, "late swap: added stream does not push sum over the period total");
+    // Review M1: the budget follows the stream count after the swap, so adding a
+    // third stream no longer scales all three down by 2/3 (which pushed the
+    // weakest below the +/-1.5 dB cap). The generator still holds the sum at 3.
+    check (std::abs (sumOf (added) - 3.0) < 1e-9, "late swap: added stream gets the 3-stream budget (sum 3)");
+    bool inCap = true;
+    for (double w : added) if (w < std::pow (10.0, -1.5 / 20.0) - 1e-9 || w > std::pow (10.0, 1.5 / 20.0) + 1e-9) inCap = false;
+    check (inCap, "late swap: added stream keeps every stream within the +/-1.5 dB cap");
   }
 
   // Interaction with slot 3 on demand: divisor 2 at Max 3 raises the even level,
@@ -812,6 +818,70 @@ int main ()
   testSlot3Level ();
   testSlot3SecondPass ();
   testReportCompensation ();
+  // Review M1: late MTD pass after the next TX started.
+  auto mkDecode = [] (std::string const& from, std::string const& to, MessageKind k, std::string const& rpt = "") {
+    DecodedInput d;
+    d.fromCall = from;
+    d.toCall = to;
+    d.kind = k;
+    d.report = rpt;
+    d.rawMessage = from + " " + to + " " + rpt;
+    return d;
+  };
+  {
+    ReportCompensation c;
+    std::vector<std::string> m1 = {"W1AAA K5PO -10", "W2BBB K5PO -08"};
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-04"), "K5PO");
+    auto d1 = c.decide (true, m1, {1, 2});
+    c.beginTxPeriod ();
+    c.noteTransmitted (m1, d1.scale);
+    // Partner answers (advance to R-report) on the early pass.
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::RReport, "-17"), "K5PO");
+    // Our next TX starts and records new levels.
+    auto d2 = c.decide (true, m1, {1, 2});
+    c.beginTxPeriod ();
+    c.noteTransmitted (m1, d2.scale);
+    // Final MTD pass repeats the same R-report after TX start: not a repeat after a failed TX.
+    c.setLateBaseline (true);
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::RReport, "-17"), "K5PO");
+    c.setLateBaseline (false);
+    // The duplicate itself is filtered before noteDecode() in runMultiQsoPeriod()
+    // (bridge-level dedupe); here only confirm the late baseline path is harmless.
+    (void) c;
+  }
+  {
+    ReportCompensation c;
+    std::vector<std::string> m1 = {"W1AAA K5PO -10", "W2BBB K5PO -08"};
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-12"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-12"), "K5PO");
+    auto d1 = c.decide (true, m1, {1, 2});
+    c.beginTxPeriod ();
+    c.noteTransmitted (m1, d1.scale);
+    double const sent = d1.scale[0];
+    // Next TX uses a different split.
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-04"), "K5PO");
+    auto d2 = c.decide (true, m1, {1, 2});
+    c.beginTxPeriod ();
+    c.noteTransmitted (m1, d2.scale);
+    ReportCompensation ref;
+    ref.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-12"), "K5PO");
+    ref.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-12"), "K5PO");
+    ref.decide (true, m1, {1, 2});
+    ref.beginTxPeriod ();
+    ref.noteTransmitted (m1, d1.scale);
+    ref.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::RReport, "-15"), "K5PO");
+    auto rEarly = ref.decide (true, {"W1AAA K5PO RR73", "W2BBB K5PO -08"}, {1, 2});
+    c.setLateBaseline (true);
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::RReport, "-15"), "K5PO");
+    c.setLateBaseline (false);
+    auto rLate = c.decide (true, {"W1AAA K5PO RR73", "W2BBB K5PO -08"}, {1, 2});
+    (void) sent;
+    check (std::abs (rLate.scale[0] - rEarly.scale[0]) < 1e-9,
+           "review M1: late report is normalized against the TX it refers to");
+  }
+
   std::cout << "test_tweaks: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

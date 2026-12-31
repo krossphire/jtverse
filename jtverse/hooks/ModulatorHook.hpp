@@ -38,6 +38,7 @@ public:
     twoToneFadingOut_ = false;
     twoToneFadeOutPos_ = 0;
     twoToneFadeOutLen_ = 0;
+    twoToneFadeDone_ = false;
 
     // M3: on the multi-stream sentinel path (-4), apply a 10 ms raised-cosine
     // fade-in when playback starts mid-waveform (ic > 0).
@@ -59,6 +60,7 @@ public:
         twoToneFadingOut_ = false;
         twoToneFadeOutPos_ = 0;
         twoToneFadeOutLen_ = 0;
+        twoToneFadeDone_ = false;
         return false;
       }
     if (twoToneLatched_ && active)
@@ -79,12 +81,15 @@ public:
     twoToneFadingOut_ = false;
     twoToneFadeOutPos_ = 0;
     twoToneFadeOutLen_ = 0;
+    twoToneFadeDone_ = false;
     lateStartFadeLen_ = 0;
     lateStartFadePos_ = 0;
     multiTxPlayer_.stop ();
   }
 
   bool twoToneActive () const { return twoToneLatched_; }
+  // H1: true once the two-tone fade-out has reached silence.
+  bool twoToneFadeFinished () const { return twoToneFadeDone_; }
 
   bool isMultiStreamSentinel (double toneSpacing) const
   {
@@ -110,7 +115,13 @@ public:
           {
             wf = 0.0f;
             amp = 0.0;
-            tuning = false;
+            // H1: keep m_tuning set. Clearing it here let the very next sample
+            // fall into the stock precomputed-wave branch (FT8/FT4 Tune uses
+            // toneSpacing -3/-2), which plays foxcom_.wave at full scale and,
+            // after long Tune runs, indexes itone[] past its end. The caller
+            // checks twoToneFadeFinished() and goes idle instead.
+            (void) tuning;
+            twoToneFadeDone_ = true;
           }
       }
     return omnijt::MultiStreamTx::quantizeSampleTpdf (wf, ditherState_);
@@ -141,6 +152,7 @@ private:
   bool twoToneFadingOut_ {false};
   unsigned twoToneFadeOutPos_ {0};
   unsigned twoToneFadeOutLen_ {0};
+  bool twoToneFadeDone_ {false};
   omnijt::MultiTxPlayer multiTxPlayer_;
 };
 

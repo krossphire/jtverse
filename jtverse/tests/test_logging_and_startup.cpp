@@ -422,7 +422,9 @@ static void testAlpha13_PassbandClearSpotSteadySnrAndCqParity ()
   seqCq.setMaxQsos (2);
   seqCq.setMode (SequencerMode::Run);
   auto rEvenRx = seqCq.processPeriod ({makeDecode ("K5PO W5LOCK EM10", -7, 1200, 0)}, 0, 90000, "20m", "FT8");
-  check (!rEvenRx.cqMessage.empty (), "a13-M4: cqMessage allowed on matching TX parity with free slot");
+  // Review M4: Andrew's rule is "Auto CQ calls CQ only when no slot is active",
+  // so a free second slot is not enough while W5LOCK is active.
+  check (rEvenRx.cqMessage.empty (), "a13-M4/review-M4: cqMessage suppressed while a slot is active, even with a free slot");
   auto rOddRx = seqCq.processPeriod ({}, 1, 90015, "20m", "FT8");
   check (rOddRx.cqMessage.empty (), "a13-M4: cqMessage suppressed on mismatched TX parity");
 }

@@ -18,7 +18,9 @@ extern "C"  {
 #define VERSION_Z "@VERSION_Z@"
 #define OMNIJT_APP_NAME "@OMNIJT_APP_NAME@" // JTVERSE-HOOK: wsjtx_config.h
 #define OMNIJT_VERSION "@OMNIJT_VERSION@" // JTVERSE-HOOK: wsjtx_config.h
+// JTVERSE-HOOK: wsjtx_config.h
 #cmakedefine01 OMNIJT_RX_ONLY
+// JTVERSE-HOOK: wsjtx_config.h
 #cmakedefine WSJT_ENABLE_OMNIRIG
 
 #cmakedefine CMAKE_INSTALL_DATAROOTDIR "@CMAKE_INSTALL_DATAROOTDIR@"

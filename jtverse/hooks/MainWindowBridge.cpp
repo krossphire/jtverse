@@ -15,6 +15,7 @@
 #include "Network/LotWUsers.hpp"
 #include "Modulator/Modulator.hpp"
 #include <QSettings>
+#include <QTimer>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTextBlock>
@@ -335,6 +336,8 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
     {
       if (mw->m_specOp != omnijt::SpecOp::NONE || (!m_mqSession && !m_multiQsoSequencer.hasMultiQsoWork ())) return;
     }
+  if (manualMulti) m_wrapUpHold = false;   // H3: operator started a manual multi-QSO session
+  else if (jtverseWrapUpHoldActive ()) return;   // H3: Wrap Up finished; wait for Enable Tx
   m_mqSession = true;
   m_multiQsoSequencer.setOperatorManual (manualMulti);
 
@@ -400,7 +403,25 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
     : m_multiQsoSequencer.processPeriod (feed, rxParityNow, nowSec, band.toStdString (), mw->m_mode.toStdString ());
   {
     std::string const myCall = mw->m_config.my_callsign ().trimmed ().toUpper ().toStdString ();
-    for (auto const& d : feed) m_reportComp.noteDecode (d, myCall);
+    // M1: FT8 MTD can deliver the same decode on the early and the final pass.
+    // Count each (period, message) once per receive cycle, otherwise the copy
+    // that arrives after our next TX started looks like a repeat and falsely
+    // escalates the partner to the +/-3 dB cap.
+    m_reportComp.setLateBaseline (latePass && m_mqTx.active);
+    std::string const rxTag = std::to_string (rxParityNow) + "|" + band.toStdString () + "|" + mw->m_mode.toStdString ();
+    if (!latePass && rxTag != m_reportCompSeenTag)
+      {
+        m_reportCompSeen.clear ();
+        m_reportCompSeenTag = rxTag;
+      }
+    if (!latePass && m_reportCompSeenTag.empty ()) m_reportCompSeenTag = rxTag;
+    for (auto const& d : feed)
+      {
+        std::string const key = d.rawMessage + "|" + d.fromCall + "|" + d.toCall + "|" + d.report + "|" + std::to_string (static_cast<int> (d.kind));
+        if (!m_reportCompSeen.insert (key).second) continue;
+        m_reportComp.noteDecode (d, myCall);
+      }
+    m_reportComp.setLateBaseline (false);
     for (auto const& ce : m_reportComp.takeEvents ())
       {
         omnijt::SequencerEvent e;
@@ -437,7 +458,7 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
           txMsgs.push_back (s.nextTxMessage);
         }
     }
-  if (txMsgs.empty () && !res.cqMessage.empty ())
+  if (txMsgs.empty () && !res.cqMessage.empty () && !m_multiQsoSequencer.hasActiveSlots ())   // M4
     {
       txMsgs.push_back (res.cqMessage);
     }
@@ -453,6 +474,11 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
   if (latePass && m_mqTx.active && m_useMultiStreamSentinelThisPeriod && !txMsgs.empty () && txMsgs != m_mqTx.messages)
     {
       jtverseRefreshActiveMultiTx (txMsgs);
+    }
+  else if (latePass && m_mqTx.active && m_useMultiStreamSentinelThisPeriod && txMsgs.empty ()
+           && !m_mqTx.messages.empty ())
+    {
+      jtverseStopActiveMultiTxIfNothingLeft ();   // M3
     }
 
   bool guardTrip = false;
@@ -1015,6 +1041,7 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   {
     auto const comp = m_reportComp.decide (m_reportCompensation, txMsgs, txSlots);
     txcfg.streamScales = comp.scale;
+    m_reportComp.beginTxPeriod ();   // M1
     m_reportComp.noteTransmitted (txMsgs, comp.scale);
   }
   auto const txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
@@ -1276,20 +1303,31 @@ void omnijt::MainWindowBridge::setDummyLoadMode (bool on, QString const& offReas
     }
   else
     {
-      if (mw->m_tx_when_ready || mw->m_transmitting)
+      bool const txWasActive = mw->m_tx_when_ready || mw->m_transmitting;
+      if (txWasActive)
         {
           mw->m_tx_when_ready = false;
           mw->m_btxok = false;
           m_useMultiStreamSentinelThisPeriod = false;
-          mw->stopTx2 ();
+          mw->stopTx ();   // H4: stop the Modulator too, not just CAT PTT
         }
       m_txGate.dummyLoadTestMode = false;
       if (m_benchPower.active)
         {
           int const restore = m_benchPower.deactivate ();
-          m_benchApplyingSlider = true;
-          mw->ui->outAttenuation->setValue (restore);
-          m_benchApplyingSlider = false;
+          if (txWasActive)
+            {
+              // H4: endTransmitMessage reaches the audio thread asynchronously.
+              // Restoring normal power now would raise the still-playing bench
+              // audio by the bench attenuation. Restore once audio has stopped.
+              jtverseRestoreBenchPowerWhenIdle (restore, 0);
+            }
+          else
+            {
+              m_benchApplyingSlider = true;
+              mw->ui->outAttenuation->setValue (restore);
+              m_benchApplyingSlider = false;
+            }
         }
       m_useMultiStreamSentinelThisPeriod = false;
       QString const msg = QStringLiteral ("Dummy-load: OFF (%1), normal Pwr restored").arg (offReason);
@@ -1299,6 +1337,25 @@ void omnijt::MainWindowBridge::setDummyLoadMode (bool on, QString const& offReas
   updateJtverseWindowTitle ();
   refreshBenchUi ();
 #endif
+}
+
+// H4: restore the normal TX attenuation only after the Modulator has stopped,
+// so bench audio is never raised to normal power while it is still playing.
+void omnijt::MainWindowBridge::jtverseRestoreBenchPowerWhenIdle (int restore, int tries)
+{
+  bool const busy = mw->m_transmitting || mw->m_tx_when_ready
+    || (mw->m_modulator && mw->m_modulator->isActive ());
+  if (busy && tries < 30)   // up to ~3 s
+    {
+      QTimer::singleShot (100, mw, [this, restore, tries] () {
+        jtverseRestoreBenchPowerWhenIdle (restore, tries + 1);
+      });
+      return;
+    }
+  if (m_txGate.dummyLoadTestMode) return;   // bench mode was turned on again
+  m_benchApplyingSlider = true;
+  mw->ui->outAttenuation->setValue (restore);
+  m_benchApplyingSlider = false;
 }
 
 void omnijt::MainWindowBridge::benchCheckBandChange (QString const& band)
@@ -1459,9 +1516,19 @@ void omnijt::MainWindowBridge::onAfterSetupUi ()
     mw->ui->menuFile->insertAction (mw->ui->actionExit, reimportAction);
     mw->ui->menuFile->insertSeparator (mw->ui->actionExit);
     QObject::connect (reimportAction, &QAction::triggered, mw, [this] () {
+      // M6: write pending JTverse and QSettings changes first so the merge sees
+      // them, and so nothing unsaved is lost.
+      saveJtverseSettings ();
+      if (mw->m_settings) mw->m_settings->sync ();
       if (omnijt::reimportSettingsInteractive (mw))
         {
+          // The live QSettings objects still hold the pre-import values. Skip
+          // the write on close, and tell the operator to restart (status bar,
+          // no pop-up) so later syncs do not put the old values back.
           m_skipWriteSettingsOnClose = true;
+          QString const msg = QStringLiteral ("Settings re-imported. Restart JTverse to load them.");
+          jtverseAlert (1, msg);
+          mw->statusBar ()->showMessage (msg, 30000);
         }
     });
   }
@@ -2038,7 +2105,7 @@ bool omnijt::MainWindowBridge::handleBenchAttenuation (int a, qreal dBAttn)
 
 bool omnijt::MainWindowBridge::onCallsignFilteredSingleAuto ()
 {
-  if (!jtverseSingleAuto ()) return false;
+  if (!jtverseAutomationOwns ()) return false;   // H2: also at Max QSOs 2-3
   mw->m_priorityCall.clear ();
   return true;
 }

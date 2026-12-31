@@ -35,6 +35,7 @@
 #include <QTimer>
 #include <QVector>
 #include <cstddef>
+#include <set>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -143,6 +144,12 @@ struct MainWindowBridge
 
   // Alpha4
   bool jtverseSingleAuto () const;
+  // H2: true when JTverse automation (single or multi) is in charge, so stock
+  // WSJT-Z Auto CQ / Auto Call must not pick stations or re-enable Enable Tx.
+  bool jtverseAutomationOwns () const;
+  bool jtverseWrapUpHoldActive ();
+  void jtverseRestoreBenchPowerWhenIdle (int restore, int tries);
+  void jtverseStopActiveMultiTxIfNothingLeft ();
   void jtverseRunSingleAuto ();
   void jtverseReleaseSingle ();
   void setupAlpha4 ();
@@ -191,6 +198,9 @@ struct MainWindowBridge
 
   // --- Member state (moved out of MainWindow) ---
   bool m_skipWriteSettingsOnClose {false};
+  std::set<std::string> m_reportCompSeen;   // M1: decodes already fed to report compensation this RX cycle
+  std::string m_reportCompSeenTag;
+  bool m_wrapUpHold {false};        // H3: Wrap Up finished; no new automatic calls until Enable Tx is re-armed
   QComboBox * m_maxQsosCombo {nullptr};
   omnijt::MultiQsoSlotStrip * m_multiQsoStrip {nullptr};
   omnijt::MultiQsoSequencer m_multiQsoSequencer {1};
@@ -295,7 +305,7 @@ struct MainWindowBridge
     Frequency pendingBase {0};
     std::vector<omnijt::StreamSpec> pendingLogical;
     std::vector<double> pendingAudio;
-    qint64 pendingSince {0};
+    QElapsedTimer pendingClock;   // M2: monotonic
     QString logPrefix;
     QString logSuffix;
   };

@@ -297,12 +297,28 @@ public:
     return oss.str ();
   }
 
+#ifdef _WIN32
+#define NATIVEPATH(p) widePath (p).c_str ()
+  // M6: paths arrive as UTF-8 (QString::toStdString); the ANSI APIs expect the
+  // system code page, so non-ASCII user folders failed and skipped migration.
+  static std::wstring widePath (std::string const& utf8)
+  {
+    if (utf8.empty ()) return std::wstring ();
+    int const n = MultiByteToWideChar (CP_UTF8, 0, utf8.c_str (), static_cast<int> (utf8.size ()), nullptr, 0);
+    std::wstring w;
+    w.resize (static_cast<std::size_t> (std::max (n, 0)));
+    if (n > 0) MultiByteToWideChar (CP_UTF8, 0, utf8.c_str (), static_cast<int> (utf8.size ()), &w[0], n);
+    return w;
+  }
+#endif
+
   static bool fileExists (std::string const& path)
   {
 #ifdef _WIN32
-    DWORD attr = GetFileAttributesA (path.c_str ());
+    DWORD attr = GetFileAttributesW (widePath (path).c_str ());
     return attr != INVALID_FILE_ATTRIBUTES;
 #else
+#define NATIVEPATH(p) (p).c_str ()
     struct stat st;
     return lstat (path.c_str (), &st) == 0;
 #endif
@@ -311,7 +327,7 @@ public:
   static bool isSymlinkPath (std::string const& path)
   {
 #ifdef _WIN32
-    DWORD attr = GetFileAttributesA (path.c_str ());
+    DWORD attr = GetFileAttributesW (widePath (path).c_str ());
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
 #else
     struct stat st;
@@ -332,7 +348,7 @@ public:
 
     std::string raw;
     {
-      std::ifstream ifs (iniPath.c_str (), std::ios::binary);
+      std::ifstream ifs (NATIVEPATH (iniPath), std::ios::binary);
       if (!ifs) { out.error = "Cannot open for read: " + iniPath; return false; }
       std::ostringstream ss;
       ss << ifs.rdbuf ();
@@ -351,7 +367,7 @@ public:
         return false;
       }
     {
-      std::ofstream bfs (bak.c_str (), std::ios::binary | std::ios::trunc);
+      std::ofstream bfs (NATIVEPATH (bak), std::ios::binary | std::ios::trunc);
       if (!bfs) { out.error = "Cannot create backup: " + bak; return false; }
       bfs.write (raw.data (), static_cast<std::streamsize> (raw.size ()));
       if (!bfs) { out.error = "Backup write failed: " + bak; return false; }
@@ -365,15 +381,15 @@ public:
         return false;
       }
     {
-      std::ofstream tfs (tmp.c_str (), std::ios::binary | std::ios::trunc);
+      std::ofstream tfs (NATIVEPATH (tmp), std::ios::binary | std::ios::trunc);
       if (!tfs) { out.error = "Cannot open temp file: " + tmp; return false; }
       tfs.write (migrated.data (), static_cast<std::streamsize> (migrated.size ()));
       if (!tfs) { out.error = "Temp write failed: " + tmp; return false; }
     }
 #ifdef _WIN32
-    if (!MoveFileExA (tmp.c_str (), iniPath.c_str (), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    if (!MoveFileExW (widePath (tmp).c_str (), widePath (iniPath).c_str (), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
       {
-        std::remove (tmp.c_str ());
+        DeleteFileW (widePath (tmp).c_str ());
         out.error = "Atomic replace failed";
         return false;
       }

@@ -1,5 +1,5 @@
 <!-- jtverse:start -->
-# JTverse 0.1.0-alpha15 (Unofficial Multi-QSO Fork of WSJT-Z)
+# JTverse 0.1.0-alpha16 (Unofficial Multi-QSO Fork of WSJT-Z)
 
 > ⚠️ **BETA TEST BUILD. EXPERIMENTAL MULTI-SIGNAL TRANSMIT SOFTWARE. READ ALL OF THIS BEFORE YOU KEY UP.**
 
@@ -22,8 +22,8 @@ The Windows release builds are **multi-stream TX capable**, compiled in Release 
 8. **No warranty.** This program is provided under GPL-3 WITHOUT ANY WARRANTY. See `COPYING`.
 
 ## Install
-1. Download `JTverse-0.1.0-alpha15-win64.zip` from the [JTverse releases](https://github.com/krossphire/jtverse/releases).
-2. Check its SHA-256 against the `SHA256SUMS` file from the same release. In Windows PowerShell, run `Get-FileHash .\JTverse-0.1.0-alpha15-win64.zip -Algorithm SHA256`.
+1. Download `JTverse-0.1.0-alpha16-win64.zip` from the [JTverse releases](https://github.com/krossphire/jtverse/releases).
+2. Check its SHA-256 against the `SHA256SUMS` file from the same release. In Windows PowerShell, run `Get-FileHash .\JTverse-0.1.0-alpha16-win64.zip -Algorithm SHA256`.
 3. Unzip it anywhere and run `bin\JTverse.exe`. Windows 64-bit only.
 
 ## Settings import
@@ -46,7 +46,7 @@ Send K5PO the UTC time and a screenshot, plus `ALL.TXT` and the `diag\` folder f
 In MSYS2 UCRT64, configure with CMake and Ninja using `-DCMAKE_BUILD_TYPE=Release -DOMNIJT_RX_ONLY=OFF`, plus the Hamlib 4.7.2 and UCRT64 paths. The complete recipe is in [.github/workflows/jtverse-release.yml](https://github.com/krossphire/jtverse/blob/HEAD/.github/workflows/jtverse-release.yml). GitHub Actions runs it when a `v*` tag is pushed and creates only a draft release, which the maintainer reviews before publishing. OmniRig support is off by default (`WSJT_ENABLE_OMNIRIG=OFF`); configure with `-DWSJT_ENABLE_OMNIRIG=ON` on a machine that has OmniRig installed to build it.
 
 ## License and source
-JTverse is free software under the GNU General Public License v3 (see [COPYING](COPYING)). It's based on WSJT-X by Joe Taylor K1JT, Steve Franke K9AN, Bill Somerville G4WJS and the WSJT Development Group, and on WSJT-Z by SQ9FVE and contributors. Complete corresponding source is at https://github.com/krossphire/jtverse, at the tag named for each release (`v0.1.0-alpha15` for this version). You may redistribute and modify JTverse under the terms of GPL-3, keeping the original copyright notices.
+JTverse is free software under the GNU General Public License v3 (see [COPYING](COPYING)). It's based on WSJT-X by Joe Taylor K1JT, Steve Franke K9AN, Bill Somerville G4WJS and the WSJT Development Group, and on WSJT-Z by SQ9FVE and contributors. Complete corresponding source is at https://github.com/krossphire/jtverse, at the tag named for each release (`v0.1.0-alpha16` for this version). You may redistribute and modify JTverse under the terms of GPL-3, keeping the original copyright notices.
 
 ---
 <!-- jtverse:end -->

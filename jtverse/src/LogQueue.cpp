@@ -153,7 +153,8 @@ bool LogQueue::savePendingLiveFile (std::string const& path,
           << q.timeOnUtcSec << '\t'
           << q.timeOffUtcSec << '\t'
           << q.dialFreqHz << '\t'
-          << (q.live ? 1 : 0) << '\n';
+          << (q.live ? 1 : 0) << '\t'
+          << q.txFreqHz << '\n';   // L2: optional 14th column, per-stream TX offset
     }
   ofs.flush ();
   return ofs.good ();
@@ -198,6 +199,7 @@ std::vector<CompletedQso> LogQueue::loadPendingLiveFile (
           q.timeOnUtcSec = std::stoll (cols[9]);
           q.timeOffUtcSec = std::stoll (cols[10]);
           q.dialFreqHz = std::stoll (cols[11]);
+          if (cols.size () >= 14) q.txFreqHz = std::stoi (cols[13]);   // L2
         }
       catch (...)
         {

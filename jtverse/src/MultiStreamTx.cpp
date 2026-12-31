@@ -219,6 +219,7 @@ namespace omnijt
   int16_t MultiStreamTx::quantizeSampleTpdf (float sample, uint64_t& prngState)
   {
     if (prngState == 0) prngState = 0x5A17C0FFEE1234ULL;
+    if (!std::isfinite (sample)) return 0;   // L1: NaN/Inf would make the int16 cast undefined
     double const scaled = static_cast<double> (sample) * 32767.0;
     double const dither = uniform01 (prngState) - uniform01 (prngState); // TPDF in (-1, 1) LSB
     double const q = std::round (scaled + dither);
@@ -238,6 +239,12 @@ namespace omnijt
     for (std::size_t i = 0; i < input.size (); ++i)
       {
         double const s = static_cast<double> (input[i]);
+        if (!std::isfinite (s))   // L1
+          {
+            ++clipped;
+            output[i] = 0;
+            continue;
+          }
         if (s > 1.0 || s < -1.0)
           {
             ++clipped;
@@ -287,6 +294,11 @@ namespace omnijt
         return res;
       }
 
+    if (!std::isfinite (config.targetPeakDbfs))   // L1
+      {
+        res.error = "Non-finite target peak";
+        return res;
+      }
     double const clampedDbfs = std::min (config.targetPeakDbfs, -0.1);
     res.targetPeakLinear = std::pow (10.0, clampedDbfs / 20.0);
     // Constant per-stream level: fixed by maxQsos, NOT by active stream count.
@@ -315,7 +327,7 @@ namespace omnijt
       std::lock_guard<std::mutex> lock (fortranGenMutex ());
       for (auto const& spec : streams)
         {
-          if (spec.freqHz < 200.0 || spec.freqHz > 4500.0)
+          if (!std::isfinite (spec.freqHz) || spec.freqHz < 200.0 || spec.freqHz > 4500.0)   // L1
             {
               res.error = "Stream frequency out of valid audio passband (200..4500 Hz)";
               return res;

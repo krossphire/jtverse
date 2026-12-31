@@ -79,7 +79,7 @@ int main (int argc, char** argv)
     auto d = pull (m, 4800);
     int first = peak (d, 0, 48);
     int tail = peak (d, 600, 4800);
-    check (d.size () == 4800 && tail == 0, "M3: two-tone stop ends in silence");
+    check (d.size () >= 480 && peak (d, d.size () - 4) <= 4 && tail == 0, "M3: two-tone stop ends in silence");
     check (first > 0, "M3: two-tone stop fades rather than cutting immediately");
     int maxStep = 0;
     for (size_t i = 1; i < d.size (); ++i) maxStep = std::max (maxStep, std::abs (int (d[i]) - int (d[i - 1])));
@@ -154,6 +154,48 @@ int main (int argc, char** argv)
     check (peak (e, 1000, 4800) > 25000, "alpha11: next Modulator transmission returns to the original buffer");
     n.stop ();
   }
+
+  // Review H1: FT8/FT4 Tune runs with toneSpacing -3 / -2 and itone[0] = 0.
+  // Stopping two-tone must fade to silence and go idle, never fall into the
+  // stock precomputed-wave branch at full scale.
+  for (double spacing : {-3.0, -2.0})
+    {
+      auto tt2 = omnijt::generateTwoTone (1500.0, 1560.0, 0.5, -1.0, false);
+      omnijt::MultiStreamTx::copyToFoxcomWave (tt2, foxcom_.wave, waveLen);
+      int const ll = std::min (int (tt2.waveFloat.size ()), waveLen);
+      omnijt::setTwoTonePlayback (true, ll);
+      itone[0] = 0;
+      icw[0] = 0;
+      Modulator m (48000, 15.0);
+      m.tune (true);
+      m.start ("FT8", 79, 1920.0, 1500.0, spacing, nullptr, AudioDevice::Mono, true, false, 0.0, 15.0);
+      // Run longer than 40 s so m_ic is past itone[249] if m_tuning were cleared.
+      std::vector<int16_t> run;
+      for (int k = 0; k < 45; ++k)
+        {
+          auto part = pull (m, 48000);
+          run.insert (run.end (), part.begin (), part.end ());
+        }
+      int const runPeak = peak (run, 4800);
+      m.tune (false);
+      auto stop = pull (m, 9600);
+      int const stopPeak = peak (stop);
+      int const tail = peak (stop, 1000);
+      int maxStep = 0;
+      for (size_t i = 1; i < stop.size (); ++i) maxStep = std::max (maxStep, std::abs (int (stop[i]) - int (stop[i - 1])));
+      std::printf ("   H1 stop samples %d last %d %d %d %d\n", int (stop.size ()), stop.size()>3?stop[stop.size()-4]:0, stop.size()>2?stop[stop.size()-3]:0, stop.size()>1?stop[stop.size()-2]:0, stop.size()>0?stop[stop.size()-1]:0);
+      std::printf ("   H1 spacing %.1f: run peak %d, stop peak %d, tail peak %d, max step %d, active %d\n",
+                   spacing, runPeak, stopPeak, tail, maxStep, int (m.isActive ()));
+      char buf[160];
+      std::snprintf (buf, sizeof buf, "review H1: two-tone stop at spacing %.1f ends in silence (no full-scale foxcom wave)", spacing);
+      check (stop.size () >= 480 && peak (stop, stop.size () - 4) <= 4 && tail == 0 && stopPeak < 30000, buf);
+      std::snprintf (buf, sizeof buf, "review H1: two-tone stop at spacing %.1f leaves the modulator idle", spacing);
+      check (!m.isActive (), buf);
+      std::snprintf (buf, sizeof buf, "review H1: two-tone during a 45 s run at spacing %.1f stays at the two-tone level", spacing);
+      check (runPeak > 10000 && runPeak < 30000, buf);
+      m.stop ();
+    }
+  omnijt::setTwoTonePlayback (false, 0);
 
   // Stock FT8 single-stream path (-3) late start: unchanged, no fade-in applied by alpha10.
   std::printf ("modulator tests: %d passed, %d failed\n", g_pass, g_fail);

@@ -1652,12 +1652,9 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
     {
       int const locked = this->MultiQsoSequencer::lockedTxParity ();
       bool const parityOk = (locked < 0 || locked == txParity);
-      int txReadyCount = 0;
-      for (int i = 0; i < std::min (maxQsos_, static_cast<int> (slots_.size ())); ++i)
-        {
-          if (!slots_[static_cast<size_t> (i)].nextTxMessage.empty ()) ++txReadyCount;
-        }
-      if (parityOk && txReadyCount < maxQsos_)
+      // M4: Auto CQ sends CQ only when no slot is active (a paused slot still
+      // counts as active even though it has no TX message).
+      if (parityOk && !hasActiveSlots ())
         {
           result.cqMessage = "CQ " + myCall_ + (myGrid_.empty () ? "" : (" " + myGrid_));
         }
