@@ -91,7 +91,7 @@ public:
   // Build decision for the messages about to be sent. Removes at most one
   // newly selected station and returns its index; otherwise returns -1.
   int prepare (bool enabled, int maxQsos, std::vector<std::string>& messages,
-               std::vector<QsoSlot> const& slots, int maxTries = 3, bool allowDefer = true)
+               std::vector<QsoSlot> const& qsoSlots, int maxTries = 3, bool allowDefer = true)
   {
     m_deferredCall.clear ();
     m_detail.clear ();
@@ -106,7 +106,7 @@ public:
     auto slotFor = [&] (std::string const& msg) -> QsoSlot const* {
       DecodedInput d;
       if (!parseFt8Message (msg, d) || d.kind == MessageKind::CQ) return nullptr;
-      for (auto const& s : slots)
+      for (auto const& s : qsoSlots)
         if (!s.isEmpty () && normalizeCall (s.call) == normalizeCall (d.toCall)) return &s;
       return nullptr;
     };
@@ -147,7 +147,7 @@ public:
             heldSlot = held->index;
             QsoSlot const* weak = nullptr;
             bool allShort = true;
-            for (auto const& s : slots)
+            for (auto const& s : qsoSlots)
               {
                 if (s.isEmpty () || &s == held || !s.transmitted || s.paused) continue;
                 if (s.step == QsoStep::Logged && s.nextTxMessage.empty ()) continue;

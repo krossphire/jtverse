@@ -291,8 +291,8 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
   auto swapCfg = m_mqTx.cfg;
   if (m_reportCompensation)
     {
-      auto const slots = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
-      swapCfg.streamScales = m_reportComp.weightsForLateSwap (txMsgs, slots);
+      auto const slotIds = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
+      swapCfg.streamScales = m_reportComp.weightsForLateSwap (txMsgs, slotIds);
       m_reportComp.noteTransmitted (txMsgs, swapCfg.streamScales);
     }
   else swapCfg.streamScales.clear ();

@@ -51,7 +51,7 @@ struct CompensationDecision
   std::vector<bool> hasReport;
   std::vector<bool> escalatedStream;
   std::vector<std::string> calls;
-  std::vector<int> slots;
+  std::vector<int> slotIds;
   double scaleSum = 0.0;
   double capDb = 1.5;
   bool applied = false;
@@ -196,7 +196,7 @@ public:
     d.hasReport.assign (static_cast<std::size_t> (n), false);
     d.escalatedStream.assign (static_cast<std::size_t> (n), false);
     d.calls.resize (static_cast<std::size_t> (n));
-    d.slots.assign (static_cast<std::size_t> (n), -1);
+    d.slotIds.assign (static_cast<std::size_t> (n), -1);
     d.scaleSum = static_cast<double> (n);
     d.capDb = kStandardCapDb;
 
@@ -208,7 +208,7 @@ public:
         std::size_t const idx = static_cast<std::size_t> (i);
         std::string const call = destOf (messages[idx]);
         d.calls[idx] = call;
-        if (i < static_cast<int> (slotIds.size ())) d.slots[idx] = slotIds[idx];
+        if (i < static_cast<int> (slotIds.size ())) d.slotIds[idx] = slotIds[idx];
         double norm = 0.0;
         if (call != "CQ" && !call.empty ())
           {
@@ -344,8 +344,8 @@ public:
         std::size_t const idx = static_cast<std::size_t> (i);
         if (!d.calls[idx].empty () && d.calls[idx] != "CQ")
           m_period.byCall[d.calls[idx]] = d.scale[idx];
-        if (d.slots[idx] >= 0)
-          m_period.bySlot[d.slots[idx]] = d.scale[idx];
+        if (d.slotIds[idx] >= 0)
+          m_period.bySlot[d.slotIds[idx]] = d.scale[idx];
       }
     m_lastDecision = d;
     return d;
