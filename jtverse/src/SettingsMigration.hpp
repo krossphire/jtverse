@@ -246,7 +246,7 @@ public:
                 {
                   auto it = picked.find (target);
                   if (it == picked.end () || prio < it->second.prio)
-                    picked[target] = {prio, v};
+                    { Pick p; p.prio = prio; p.rawVal = v; picked[target] = p; }
                 }
             }
         }
