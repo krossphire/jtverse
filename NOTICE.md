@@ -1,6 +1,6 @@
 # NOTICE & Attribution
 
-**JTverse** is an unofficial, independent fork of **WSJT-Z** (v2.0.23), which is itself a fork of **WSJT-X** (v3.0.0).
+**JTverse** is an unofficial, independent fork of **WSJT-Z** (v2.0.24), which is itself a fork of **WSJT-X** (v3.0.0).
 
 - **WSJT-X** is Copyright (C) 2001-2026 by Joe Taylor, K1JT, and the WSJT Development Group.
 - **WSJT-Z** is Copyright (C) by SQ9FVE and contributors (https://github.com/sq9fve/wsjt-z).

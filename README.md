@@ -1,6 +1,6 @@
 # JTverse (Unofficial Multi-QSO Fork of WSJT-Z)
 
-**JTverse** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.23, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding multi-QSO FT8/FT4 capability while preserving WSJT-Z's familiar workflow.
+**JTverse** is an unofficial, GPL-3.0 fork of [WSJT-Z](https://github.com/sq9fve/wsjt-z) (v2.0.24, based on [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) 3.0.0) adding multi-QSO FT8/FT4 capability while preserving WSJT-Z's familiar workflow.
 
 - **License:** GNU General Public License v3.0 (COPYING).
 - **Attribution:** Credits to **Joe Taylor, K1JT** and the **WSJT Development Group** (WSJT-X), and **SQ9FVE** (WSJT-Z). See NOTICE.md.
