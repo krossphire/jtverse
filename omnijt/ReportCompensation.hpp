@@ -4,19 +4,22 @@
 // ON by default. When OFF, every stream keeps the even-split amplitude.
 //
 // The sum of stream amplitudes stays equal to the even split for this period.
-// Each stream stays within +/-3 dB of that even amplitude. With 2 streams the
-// reachable range is about +2.2 / -3 dB, because the other stream cannot go
-// below -3 dB while the sum is held.
+// Standard cap is +/-1.5 dB on every stream. If a weak partner repeats their
+// previous message after one of our transmissions (an additional failed TX
+// pass), that QSO escalates to +/-3.0 dB until the QSO advances.
+//
+// Edge-case guard for escalation: amplitude is only taken from streams whose
+// partner's normalized report, after the cut, would stay at or above -17 dB
+// (3 dB above the -20 dB decode floor). A partner already at -17 dB or worse is
+// never reduced. If no stream has spare margin, escalation is blocked and the
+// period stays at +/-1.5 dB. With 3 streams, reduction is taken only from
+// streams with margin while still enforcing the cap on every stream.
 //
 // A partner report is normalized by the per-stream level we sent in the TX
 // that the report measured: report_norm = report - our_level_dB_that_period,
 // relative to the even split. Only the newest normalized report per partner
 // is used. Reports below -20 dB are clamped to -20. If the partners' normalized
 // reports differ by less than 2 dB, the split stays even.
-//
-// Desired amplitude is proportional to 10^(-report_norm/20), so a partner who
-// hears us weaker gets a larger share, capped. A stream with no report of us
-// (new QSO or CQ) keeps weight 1, and the others renormalize around it.
 
 #ifndef OMNIJT_REPORT_COMPENSATION_HPP_
 #define OMNIJT_REPORT_COMPENSATION_HPP_
@@ -33,13 +36,11 @@
 
 namespace omnijt {
 
-struct CompensationStream
+struct CompensationEvent
 {
-  std::string message;
-  std::string call;     // destination call, or "CQ"
-  int slot = -1;
-  bool hasReport = false;
-  double reportNorm = 0.0;
+  std::string call;
+  std::string reason; // "escalate" or "de-escalate"
+  std::string detail;
 };
 
 struct CompensationDecision
@@ -48,21 +49,32 @@ struct CompensationDecision
   std::vector<double> levelDb;   // 20*log10(scale)
   std::vector<double> reportNorm;
   std::vector<bool> hasReport;
+  std::vector<bool> escalatedStream;
   std::vector<std::string> calls;
   std::vector<int> slots;
   double scaleSum = 0.0;
+  double capDb = 1.5;
   bool applied = false;
+  bool escalated = false;
+  bool guardBlocked = false;
 };
 
 class ReportCompensation
 {
 public:
-  static constexpr double kCapDb = 3.0;
+  static constexpr double kStandardCapDb = 1.5;
+  static constexpr double kEscalatedCapDb = 3.0;
+  static constexpr double kCapDb = kEscalatedCapDb;
   static constexpr double kDeadbandDb = 2.0;
   static constexpr double kReportFloorDb = -20.0;
+  static constexpr double kGuardFloorDb = -17.0;
 
-  static double capHigh () { return std::pow (10.0, kCapDb / 20.0); }
-  static double capLow () { return std::pow (10.0, -kCapDb / 20.0); }
+  static double standardCapHigh () { return std::pow (10.0, kStandardCapDb / 20.0); }
+  static double standardCapLow () { return std::pow (10.0, -kStandardCapDb / 20.0); }
+  static double escalatedCapHigh () { return std::pow (10.0, kEscalatedCapDb / 20.0); }
+  static double escalatedCapLow () { return std::pow (10.0, -kEscalatedCapDb / 20.0); }
+  static double capHigh () { return escalatedCapHigh (); }
+  static double capLow () { return escalatedCapLow (); }
 
   static std::string destOf (std::string const& message)
   {
@@ -84,6 +96,8 @@ public:
   {
     m_lastLevel.clear ();
     m_norm.clear ();
+    m_partner.clear ();
+    m_events.clear ();
     m_haveCq = false;
     m_cqLevel = 0.0;
     m_period = PeriodStore {};
@@ -105,11 +119,61 @@ public:
     m_norm[call] = report - level;
   }
 
+  // Track partner message repeats (failed TX pass -> escalate) and QSO
+  // advances (different message kind -> de-escalate).
+  void notePartnerMessage (std::string const& fromCall, MessageKind kind)
+  {
+    std::string const call = normalizeCall (fromCall);
+    if (call.empty () || call == "CQ" || kind == MessageKind::CQ || kind == MessageKind::Unknown)
+      return;
+    auto& st = m_partner[call];
+    if (st.haveRx && st.txSinceLastRx)
+      {
+        if (kind == st.lastRxKind)
+          {
+            if (!st.escalated)
+              {
+                st.escalated = true;
+                m_events.push_back ({call, "escalate",
+                  call + " repeated message after our TX; +/-3.0 dB cap enabled"});
+              }
+          }
+        else
+          {
+            if (st.escalated)
+              {
+                st.escalated = false;
+                m_events.push_back ({call, "de-escalate",
+                  call + " QSO advanced; back to +/-1.5 dB cap"});
+              }
+          }
+      }
+    st.haveRx = true;
+    st.lastRxKind = kind;
+    st.txSinceLastRx = false;
+  }
+
   void noteDecode (DecodedInput const& d, std::string const& myCall)
   {
     if (normalizeCall (d.toCall) != normalizeCall (myCall)) return;
-    if (!isReportKind (d.kind) || d.report.empty ()) return;
-    noteReport (d.fromCall, d.report);
+    if (d.fromCall.empty () || d.kind == MessageKind::CQ || d.kind == MessageKind::Unknown)
+      return;
+    if (isReportKind (d.kind) && !d.report.empty ())
+      noteReport (d.fromCall, d.report);
+    notePartnerMessage (d.fromCall, d.kind);
+  }
+
+  bool isEscalated (std::string const& call) const
+  {
+    auto it = m_partner.find (normalizeCall (call));
+    return it != m_partner.end () && it->second.escalated;
+  }
+
+  std::vector<CompensationEvent> takeEvents ()
+  {
+    std::vector<CompensationEvent> out;
+    out.swap (m_events);
+    return out;
   }
 
   bool newestNorm (std::string const& call, double& out) const
@@ -130,26 +194,33 @@ public:
     d.levelDb.assign (static_cast<std::size_t> (n), 0.0);
     d.reportNorm.assign (static_cast<std::size_t> (n), 0.0);
     d.hasReport.assign (static_cast<std::size_t> (n), false);
+    d.escalatedStream.assign (static_cast<std::size_t> (n), false);
     d.calls.resize (static_cast<std::size_t> (n));
     d.slots.assign (static_cast<std::size_t> (n), -1);
     d.scaleSum = static_cast<double> (n);
+    d.capDb = kStandardCapDb;
 
     std::vector<double> weight (static_cast<std::size_t> (n), 1.0);
     int reported = 0;
     double lo = 0.0, hi = 0.0;
     for (int i = 0; i < n; ++i)
       {
-        std::string const call = destOf (messages[static_cast<std::size_t> (i)]);
-        d.calls[static_cast<std::size_t> (i)] = call;
-        if (i < static_cast<int> (slotIds.size ())) d.slots[static_cast<std::size_t> (i)] = slotIds[static_cast<std::size_t> (i)];
+        std::size_t const idx = static_cast<std::size_t> (i);
+        std::string const call = destOf (messages[idx]);
+        d.calls[idx] = call;
+        if (i < static_cast<int> (slotIds.size ())) d.slots[idx] = slotIds[idx];
         double norm = 0.0;
-        if (call != "CQ" && !call.empty () && newestNorm (call, norm))
+        if (call != "CQ" && !call.empty ())
           {
-            d.hasReport[static_cast<std::size_t> (i)] = true;
-            d.reportNorm[static_cast<std::size_t> (i)] = norm;
-            if (reported == 0) { lo = hi = norm; }
-            else { lo = std::min (lo, norm); hi = std::max (hi, norm); }
-            ++reported;
+            d.escalatedStream[idx] = isEscalated (call);
+            if (newestNorm (call, norm))
+              {
+                d.hasReport[idx] = true;
+                d.reportNorm[idx] = norm;
+                if (reported == 0) { lo = hi = norm; }
+                else { lo = std::min (lo, norm); hi = std::max (hi, norm); }
+                ++reported;
+              }
           }
       }
 
@@ -158,19 +229,110 @@ public:
       {
         for (int i = 0; i < n; ++i)
           {
-            if (!d.hasReport[static_cast<std::size_t> (i)]) continue;
+            std::size_t const idx = static_cast<std::size_t> (i);
+            if (!d.hasReport[idx]) continue;
             // Strongest normalized report keeps weight 1; weaker reports get more.
-            weight[static_cast<std::size_t> (i)] = std::pow (10.0, (hi - d.reportNorm[static_cast<std::size_t> (i)]) / 20.0);
+            weight[idx] = std::pow (10.0, (hi - d.reportNorm[idx]) / 20.0);
           }
-        d.scale = project (weight, static_cast<double> (n));
+
+        double const loStdVal = standardCapLow ();
+        double const hiStdVal = standardCapHigh ();
+        std::vector<double> loStd (static_cast<std::size_t> (n), loStdVal);
+        std::vector<double> hiStd (static_cast<std::size_t> (n), hiStdVal);
+        auto stdScale = projectBounds (weight, static_cast<double> (n), loStd, hiStd);
+        d.scale = stdScale;
+        d.capDb = kStandardCapDb;
         d.applied = true;
+
+        bool wantsEscalation = false;
+        for (int i = 0; i < n; ++i)
+          {
+            std::size_t const idx = static_cast<std::size_t> (i);
+            if (d.escalatedStream[idx] && d.hasReport[idx] && d.reportNorm[idx] < hi - 1e-6)
+              {
+                wantsEscalation = true;
+                break;
+              }
+          }
+
+        if (wantsEscalation)
+          {
+            double const hiEscVal = escalatedCapHigh ();
+            std::vector<double> loEsc (static_cast<std::size_t> (n), 1.0);
+            std::vector<double> hiEsc (static_cast<std::size_t> (n), hiStdVal);
+            bool hasDonorMargin = false;
+            double loSum = 0.0;
+
+            for (int i = 0; i < n; ++i)
+              {
+                std::size_t const idx = static_cast<std::size_t> (i);
+                if (d.escalatedStream[idx] && d.hasReport[idx])
+                  hiEsc[idx] = hiEscVal;
+
+                if (d.hasReport[idx])
+                  {
+                    if (d.reportNorm[idx] > kGuardFloorDb)
+                      {
+                        // Keep partner normalized report >= -17 dB after cut,
+                        // and never exceed the +/-3.0 dB cap.
+                        double const minCutDb = std::max (-kEscalatedCapDb, kGuardFloorDb - d.reportNorm[idx]);
+                        double const guardLo = std::pow (10.0, minCutDb / 20.0);
+                        loEsc[idx] = guardLo;
+                        if (guardLo < stdScale[idx] - 1e-6)
+                          hasDonorMargin = true;
+                      }
+                    else
+                      {
+                        // Never reduce a partner already at -17 dB or worse.
+                        loEsc[idx] = 1.0;
+                      }
+                  }
+                else
+                  {
+                    // Unreported stream has no confirmed spare margin.
+                    loEsc[idx] = std::min (1.0, stdScale[idx]);
+                  }
+                if (loEsc[idx] > hiEsc[idx]) loEsc[idx] = hiEsc[idx];
+                loSum += loEsc[idx];
+              }
+
+            if (hasDonorMargin && loSum <= static_cast<double> (n) + 1e-9)
+              {
+                auto escScale = projectBounds (weight, static_cast<double> (n), loEsc, hiEsc);
+                bool improved = false;
+                for (int i = 0; i < n; ++i)
+                  {
+                    std::size_t const idx = static_cast<std::size_t> (i);
+                    if (d.escalatedStream[idx] && escScale[idx] > stdScale[idx] + 1e-4)
+                      {
+                        improved = true;
+                        break;
+                      }
+                  }
+                if (improved)
+                  {
+                    d.scale = std::move (escScale);
+                    d.capDb = kEscalatedCapDb;
+                    d.escalated = true;
+                  }
+                else
+                  {
+                    d.guardBlocked = true;
+                  }
+              }
+            else
+              {
+                d.guardBlocked = true;
+              }
+          }
       }
 
     double sum = 0.0;
     for (int i = 0; i < n; ++i)
       {
-        d.levelDb[static_cast<std::size_t> (i)] = 20.0 * std::log10 (d.scale[static_cast<std::size_t> (i)]);
-        sum += d.scale[static_cast<std::size_t> (i)];
+        std::size_t const idx = static_cast<std::size_t> (i);
+        d.levelDb[idx] = 20.0 * std::log10 (d.scale[idx]);
+        sum += d.scale[idx];
       }
     d.scaleSum = sum;
 
@@ -179,16 +341,18 @@ public:
     m_period.bySlot.clear ();
     for (int i = 0; i < n; ++i)
       {
-        if (!d.calls[static_cast<std::size_t> (i)].empty () && d.calls[static_cast<std::size_t> (i)] != "CQ")
-          m_period.byCall[d.calls[static_cast<std::size_t> (i)]] = d.scale[static_cast<std::size_t> (i)];
-        if (d.slots[static_cast<std::size_t> (i)] >= 0)
-          m_period.bySlot[d.slots[static_cast<std::size_t> (i)]] = d.scale[static_cast<std::size_t> (i)];
+        std::size_t const idx = static_cast<std::size_t> (i);
+        if (!d.calls[idx].empty () && d.calls[idx] != "CQ")
+          m_period.byCall[d.calls[idx]] = d.scale[idx];
+        if (d.slots[idx] >= 0)
+          m_period.bySlot[d.slots[idx]] = d.scale[idx];
       }
     m_lastDecision = d;
     return d;
   }
 
-  // Record the level actually sent, so the next report can be normalized.
+  // Record the level actually sent, so the next report can be normalized,
+  // and mark directed partners so a repeat on the next RX triggers escalation.
   void noteTransmitted (std::vector<std::string> const& messages, std::vector<double> const& scales)
   {
     for (std::size_t i = 0; i < messages.size (); ++i)
@@ -204,6 +368,7 @@ public:
         else if (!call.empty ())
           {
             m_lastLevel[call] = level;
+            m_partner[call].txSinceLastRx = true;
           }
       }
   }
@@ -238,9 +403,17 @@ public:
 
   CompensationDecision const& lastDecision () const { return m_lastDecision; }
 
+  std::string decisionReason (CompensationDecision const& d) const
+  {
+    if (!d.applied) return "even";
+    if (d.escalated) return "escalated-3db";
+    if (d.guardBlocked) return "guard-blocked-1.5db";
+    return "balanced-1.5db";
+  }
+
   std::string logText (CompensationDecision const& d) const
   {
-    std::string s = d.applied ? "balanced" : "even";
+    std::string s = decisionReason (d);
     for (std::size_t i = 0; i < d.scale.size (); ++i)
       {
         s += " | ";
@@ -254,28 +427,30 @@ public:
             s += fmt (d.reportNorm[i]);
           }
         else s += " norm none";
+        if (i < d.escalatedStream.size () && d.escalatedStream[i])
+          s += " [esc]";
       }
     return s;
   }
 
-  // Find a common multiplier so clamped weights sum to target.
-  // Each result stays within [capLow, capHigh].
-  static std::vector<double> project (std::vector<double> const& weight, double target)
+  // Find a common multiplier so per-stream clamped weights sum to target.
+  static std::vector<double> projectBounds (std::vector<double> const& weight, double target,
+                                            std::vector<double> const& loVec,
+                                            std::vector<double> const& hiVec)
   {
     int const n = static_cast<int> (weight.size ());
     std::vector<double> a (static_cast<std::size_t> (n), 1.0);
     if (n == 0) return a;
-    double const lo = capLow ();
-    double const hi = capHigh ();
     double low = 0.0;
     double high = 1.0;
     auto sumAt = [&] (double lambda) {
       double sum = 0.0;
-      for (double w : weight)
+      for (int i = 0; i < n; ++i)
         {
-          double v = std::max (w, 1e-12) * lambda;
-          if (v < lo) v = lo;
-          if (v > hi) v = hi;
+          std::size_t const idx = static_cast<std::size_t> (i);
+          double v = std::max (weight[idx], 1e-12) * lambda;
+          if (v < loVec[idx]) v = loVec[idx];
+          if (v > hiVec[idx]) v = hiVec[idx];
           sum += v;
         }
       return sum;
@@ -291,34 +466,49 @@ public:
     double sum = 0.0;
     for (int i = 0; i < n; ++i)
       {
-        double v = std::max (weight[static_cast<std::size_t> (i)], 1e-12) * lambda;
-        if (v < lo) v = lo;
-        if (v > hi) v = hi;
-        a[static_cast<std::size_t> (i)] = v;
+        std::size_t const idx = static_cast<std::size_t> (i);
+        double v = std::max (weight[idx], 1e-12) * lambda;
+        if (v < loVec[idx]) v = loVec[idx];
+        if (v > hiVec[idx]) v = hiVec[idx];
+        a[idx] = v;
         sum += v;
       }
-    // Small residual from clamping: distribute within the cap.
+    // Small residual from clamping: distribute within per-stream bounds.
     for (int pass = 0; pass < 4 && std::abs (sum - target) > 1e-10; ++pass)
       {
         double const err = target - sum;
         int freeN = 0;
-        for (double v : a)
-          if ((err > 0.0 && v < hi - 1e-12) || (err < 0.0 && v > lo + 1e-12)) ++freeN;
+        for (int i = 0; i < n; ++i)
+          {
+            std::size_t const idx = static_cast<std::size_t> (i);
+            if ((err > 0.0 && a[idx] < hiVec[idx] - 1e-12)
+                || (err < 0.0 && a[idx] > loVec[idx] + 1e-12))
+              ++freeN;
+          }
         if (freeN == 0) break;
         double const add = err / freeN;
         sum = 0.0;
-        for (double& v : a)
+        for (int i = 0; i < n; ++i)
           {
-            if ((err > 0.0 && v < hi - 1e-12) || (err < 0.0 && v > lo + 1e-12))
+            std::size_t const idx = static_cast<std::size_t> (i);
+            if ((err > 0.0 && a[idx] < hiVec[idx] - 1e-12)
+                || (err < 0.0 && a[idx] > loVec[idx] + 1e-12))
               {
-                v += add;
-                if (v < lo) v = lo;
-                if (v > hi) v = hi;
+                a[idx] += add;
+                if (a[idx] < loVec[idx]) a[idx] = loVec[idx];
+                if (a[idx] > hiVec[idx]) a[idx] = hiVec[idx];
               }
-            sum += v;
+            sum += a[idx];
           }
       }
     return a;
+  }
+
+  static std::vector<double> project (std::vector<double> const& weight, double target)
+  {
+    std::vector<double> lo (weight.size (), capLow ());
+    std::vector<double> hi (weight.size (), capHigh ());
+    return projectBounds (weight, target, lo, hi);
   }
 
 private:
@@ -329,6 +519,14 @@ private:
     return buf;
   }
 
+  struct PartnerState
+  {
+    bool haveRx = false;
+    MessageKind lastRxKind = MessageKind::Unknown;
+    bool txSinceLastRx = false;
+    bool escalated = false;
+  };
+
   struct PeriodStore
   {
     double total = 0.0;
@@ -337,10 +535,12 @@ private:
   };
 
   bool m_enabled {true};
-  std::map<std::string, double> m_lastLevel; // call -> level dB relative to even, last TX
-  std::map<std::string, double> m_norm;      // call -> newest normalized report
   bool m_haveCq {false};
   double m_cqLevel {0.0};
+  std::map<std::string, double> m_lastLevel;
+  std::map<std::string, double> m_norm;
+  std::map<std::string, PartnerState> m_partner;
+  std::vector<CompensationEvent> m_events;
   PeriodStore m_period;
   CompensationDecision m_lastDecision;
 };

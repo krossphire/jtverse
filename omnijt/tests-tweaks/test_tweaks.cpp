@@ -500,54 +500,169 @@ void testSlot3SecondPass ()
 void testReportCompensation ()
 {
   auto dbOf = [] (double scale) { return 20.0 * std::log10 (scale); };
-  auto withinCap = [] (std::vector<double> const& s) {
-    double const lo = ReportCompensation::capLow () - 1e-9;
-    double const hi = ReportCompensation::capHigh () + 1e-9;
+  auto withinStdCap = [] (std::vector<double> const& s) {
+    double const lo = ReportCompensation::standardCapLow () - 1e-9;
+    double const hi = ReportCompensation::standardCapHigh () + 1e-9;
+    for (double v : s) if (v < lo || v > hi) return false;
+    return true;
+  };
+  auto withinEscCap = [] (std::vector<double> const& s) {
+    double const lo = ReportCompensation::escalatedCapLow () - 1e-9;
+    double const hi = ReportCompensation::escalatedCapHigh () + 1e-9;
     for (double v : s) if (v < lo || v > hi) return false;
     return true;
   };
   auto sumOf = [] (std::vector<double> const& s) {
     double t = 0; for (double v : s) t += v; return t;
   };
+  auto mkDecode = [] (std::string const& from, std::string const& to, MessageKind k, std::string const& rpt = "") {
+    DecodedInput d;
+    d.fromCall = from;
+    d.toCall = to;
+    d.kind = k;
+    d.report = rpt;
+    return d;
+  };
 
-  // Cap on every stream, 2 streams. Weak partner gets the boost, the other
-  // cannot go below -3 dB, so the boost stops near +2.2 dB.
+  // Default standard +/-1.5 dB cap on every stream, 2 streams.
+  // Stronger partner cannot go below -1.5 dB, so weak partner stops near +1.28 dB.
   {
     ReportCompensation c;
     c.noteReport ("W1AAA", "-18");
     c.noteReport ("W2BBB", "-05");
     auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
-    check (d.applied, "2 streams: compensation applied");
-    check (withinCap (d.scale), "2 streams: every stream within +/-3 dB");
-    check (std::abs (sumOf (d.scale) - 2.0) < 1e-9, "2 streams: amplitude sum held");
-    check (std::abs (dbOf (d.scale[1]) + 3.0) < 0.02, "2 streams: stronger partner at -3 dB");
-    check (dbOf (d.scale[0]) > 2.1 && dbOf (d.scale[0]) < 2.3, "2 streams: weak partner about +2.2 dB");
+    check (d.applied, "2 streams default 1.5 cap: compensation applied");
+    check (!d.escalated && !d.guardBlocked && std::abs (d.capDb - 1.5) < 1e-9,
+           "2 streams default 1.5 cap: standard 1.5 dB tier");
+    check (withinStdCap (d.scale), "2 streams default 1.5 cap: every stream within +/-1.5 dB");
+    check (std::abs (sumOf (d.scale) - 2.0) < 1e-9, "2 streams default 1.5 cap: amplitude sum held");
+    check (std::abs (dbOf (d.scale[1]) + 1.5) < 0.02, "2 streams default 1.5 cap: stronger partner at -1.5 dB");
+    check (dbOf (d.scale[0]) > 1.2 && dbOf (d.scale[0]) < 1.35, "2 streams default 1.5 cap: weak partner about +1.28 dB");
   }
 
-  // Cap on every stream, 3 streams. One weak partner can reach +3 dB.
+  // Default standard +/-1.5 dB cap on every stream, 3 streams.
   {
     ReportCompensation c;
     c.noteReport ("W1AAA", "-20");
     c.noteReport ("W2BBB", "-04");
     c.noteReport ("W3CCC", "-06");
     auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -09"}, {1, 2, 3});
-    check (d.applied, "3 streams: compensation applied");
-    check (withinCap (d.scale), "3 streams: every stream within +/-3 dB");
-    check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "3 streams: amplitude sum held");
-    check (std::abs (dbOf (d.scale[0]) - 3.0) < 0.05, "3 streams: weak partner reaches +3 dB cap");
+    check (d.applied && !d.escalated, "3 streams default 1.5 cap: standard tier applied");
+    check (withinStdCap (d.scale), "3 streams default 1.5 cap: every stream within +/-1.5 dB");
+    check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "3 streams default 1.5 cap: amplitude sum held");
+    check (std::abs (dbOf (d.scale[0]) - 1.5) < 0.05, "3 streams default 1.5 cap: weak partner reaches +1.5 dB cap");
   }
 
-  // Two weak partners boosted: the strong one is held at -3 dB, and the boosted
-  // ones share the remaining amplitude without either exceeding +3 dB.
+  // Two weak partners boosted under default +/-1.5 dB cap.
   {
     ReportCompensation c;
     c.noteReport ("W1AAA", "-20");
     c.noteReport ("W2BBB", "-19");
     c.noteReport ("W3CCC", "+05");
     auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -09"}, {1, 2, 3});
-    check (withinCap (d.scale), "3 streams, two weak: every stream within cap");
+    check (withinStdCap (d.scale), "3 streams, two weak: every stream within +/-1.5 dB");
     check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "3 streams, two weak: sum held");
-    check (std::abs (dbOf (d.scale[2]) + 3.0) < 0.05, "3 streams, two weak: strongest held at -3 dB");
+    check (std::abs (dbOf (d.scale[2]) + 1.5) < 0.05, "3 streams, two weak: strongest held at -1.5 dB");
+  }
+
+  // Escalation trigger and de-escalation on QSO advance.
+  {
+    ReportCompensation c;
+    std::vector<std::string> msgs = {"W1AAA K5PO R-10", "W2BBB K5PO R-08"};
+    // RX1: initial reports
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-04"), "K5PO");
+    // Duplicate decode in same RX period must NOT trigger escalation.
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    check (!c.isEscalated ("W1AAA"), "escalation: duplicate in same RX period does not escalate");
+    auto d1 = c.decide (true, msgs, {1, 2});
+    check (!d1.escalated && withinStdCap (d1.scale), "escalation: first TX uses +/-1.5 dB");
+    c.noteTransmitted (msgs, d1.scale);
+
+    // RX2: W1AAA repeats Report after our TX -> failed TX pass -> escalate to +/-3 dB!
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    check (c.isEscalated ("W1AAA"), "escalation: repeated message after TX escalates W1AAA");
+    auto evEsc = c.takeEvents ();
+    check (evEsc.size () == 1 && evEsc[0].reason == "escalate" && evEsc[0].call == "W1AAA",
+           "escalation: escalate event logged");
+    auto d2 = c.decide (true, msgs, {1, 2});
+    check (d2.escalated && std::abs (d2.capDb - 3.0) < 1e-9, "escalation: decision uses +/-3.0 dB cap");
+    check (withinEscCap (d2.scale), "escalation: every stream within +/-3 dB");
+    check (std::abs (sumOf (d2.scale) - 2.0) < 1e-9, "escalation: amplitude sum held");
+    check (std::abs (dbOf (d2.scale[1]) + 3.0) < 0.02, "escalation: donor drops to -3.0 dB");
+    check (dbOf (d2.scale[0]) > 2.1 && dbOf (d2.scale[0]) < 2.3, "escalation: weak partner boosted near +2.23 dB");
+    c.noteTransmitted (msgs, d2.scale);
+
+    // RX3: W1AAA advances to RR73 -> de-escalate immediately back to +/-1.5 dB!
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::RR73), "K5PO");
+    check (!c.isEscalated ("W1AAA"), "de-escalation: QSO advance clears escalation");
+    auto evDe = c.takeEvents ();
+    check (evDe.size () == 1 && evDe[0].reason == "de-escalate" && evDe[0].call == "W1AAA",
+           "de-escalation: de-escalate event logged");
+    auto d3 = c.decide (true, msgs, {1, 2});
+    check (!d3.escalated && std::abs (d3.capDb - 1.5) < 1e-9 && withinStdCap (d3.scale),
+           "de-escalation: next TX returns to +/-1.5 dB");
+  }
+
+  // Edge-case guard blocks escalation when donor has no spare margin above -17 dB.
+  {
+    // Partner at -17 dB -> no margin -> stay at +/-1.5 dB.
+    ReportCompensation c;
+    std::vector<std::string> msgs = {"W1AAA K5PO R-10", "W2BBB K5PO R-08"};
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-17"), "K5PO");
+    auto d1 = c.decide (true, msgs, {1, 2});
+    c.noteTransmitted (msgs, d1.scale);
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    check (c.isEscalated ("W1AAA"), "guard block (-17): W1AAA is escalated");
+    auto d2 = c.decide (true, msgs, {1, 2});
+    check (!d2.escalated && d2.guardBlocked, "guard block (-17): escalation blocked by guard");
+    check (withinStdCap (d2.scale), "guard block (-17): stays within +/-1.5 dB");
+    check (std::abs (sumOf (d2.scale) - 2.0) < 1e-9, "guard block (-17): sum held");
+
+    // Partner at -16 dB -> max cut to stay >= -17 is -1.0 dB (less than standard -1.5 dB) -> blocked.
+    ReportCompensation c2;
+    c2.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    c2.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-16"), "K5PO");
+    auto e1 = c2.decide (true, msgs, {1, 2});
+    c2.noteTransmitted (msgs, e1.scale);
+    c2.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    auto e2 = c2.decide (true, msgs, {1, 2});
+    check (!e2.escalated && e2.guardBlocked && withinStdCap (e2.scale),
+           "guard block (-16): no spare margin beyond -1.5 dB, stays at +/-1.5 dB");
+
+    // Partner at -15 dB -> can be cut to -2.0 dB (effective -17.0 dB >= -17 dB) -> partial escalation!
+    ReportCompensation c3;
+    c3.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    c3.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-15"), "K5PO");
+    auto f1 = c3.decide (true, msgs, {1, 2});
+    c3.noteTransmitted (msgs, f1.scale);
+    c3.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    auto f2 = c3.decide (true, msgs, {1, 2});
+    check (f2.escalated && !f2.guardBlocked, "guard partial (-15): escalates using available 2 dB margin");
+    check (f2.reportNorm[1] + dbOf (f2.scale[1]) >= -17.0 - 0.02,
+           "guard partial (-15): donor stays >= -17 dB after cut");
+    check (dbOf (f2.scale[0]) > 1.5, "guard partial (-15): weak partner exceeds +1.5 dB");
+  }
+
+  // 3-stream partial guard: W1AAA (-20, escalated), W2BBB (-18, edge case, never reduced),
+  // W3CCC (-04, donor with margin). Reduction comes only from W3CCC.
+  {
+    ReportCompensation c;
+    std::vector<std::string> msgs = {"W1AAA K5PO R-10", "W2BBB K5PO R-08", "W3CCC K5PO R-09"};
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    c.noteDecode (mkDecode ("W2BBB", "K5PO", MessageKind::Report, "-18"), "K5PO");
+    c.noteDecode (mkDecode ("W3CCC", "K5PO", MessageKind::Report, "-04"), "K5PO");
+    auto d1 = c.decide (true, msgs, {1, 2, 3});
+    c.noteTransmitted (msgs, d1.scale);
+    c.noteDecode (mkDecode ("W1AAA", "K5PO", MessageKind::Report, "-20"), "K5PO");
+    auto d2 = c.decide (true, msgs, {1, 2, 3});
+    check (d2.escalated && !d2.guardBlocked, "3-stream partial guard: escalates using W3CCC margin");
+    check (withinEscCap (d2.scale), "3-stream partial guard: every stream within +/-3 dB");
+    check (std::abs (sumOf (d2.scale) - 3.0) < 1e-9, "3-stream partial guard: sum held");
+    check (d2.scale[1] >= 1.0 - 1e-9, "3-stream partial guard: edge-case W2BBB (-18) is never reduced");
+    check (std::abs (dbOf (d2.scale[2]) + 3.0) < 0.05, "3-stream partial guard: donor W3CCC takes -3.0 dB");
+    check (dbOf (d2.scale[0]) > 1.8, "3-stream partial guard: escalated W1AAA boosted above +1.5 dB");
   }
 
   // OFF gives exact parity.
@@ -597,7 +712,7 @@ void testReportCompensation ()
     auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "CQ K5PO EM26"}, {1, 2, 3});
     check (d.applied, "CQ stream: reported partners still balanced");
     check (!d.hasReport[2], "CQ stream has no report of us");
-    check (withinCap (d.scale), "CQ stream: cap holds");
+    check (withinStdCap (d.scale), "CQ stream: cap holds");
     check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "CQ stream: sum held");
   }
 
@@ -610,7 +725,6 @@ void testReportCompensation ()
     for (int p = 0; p < 8; ++p)
       {
         double levelA = 0.0, levelB = 0.0;
-        // Reports measure the previous transmission's level.
         auto prev = c.lastDecision ();
         if (p > 0 && prev.scale.size () == 2)
           {
@@ -666,7 +780,7 @@ void testReportCompensation ()
     check (std::abs (even.perStreamGain / (even.targetPeakLinear / 2.0) - 1.0) < 1e-9,
            "slot 3 on demand: even split uses divisor 2");
     check (comp.peakLinear <= comp.targetPeakLinear + 1e-6, "slot 3 on demand: compensated peak at or below targetPeak");
-    check (withinCap (d.scale) && std::abs (sumOf (d.scale) - 2.0) < 1e-9,
+    check (withinStdCap (d.scale) && std::abs (sumOf (d.scale) - 2.0) < 1e-9,
            "slot 3 on demand: compensation keeps cap and sum");
     check (Slot3LevelSchedule::kWeakReportDb == -18, "slot 3 deferral still uses -18 dB");
   }

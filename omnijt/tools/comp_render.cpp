@@ -168,10 +168,35 @@ int main (int argc, char** argv)
 
   for (auto const& cs : cases)
     {
-      ReportCompensation comp;
-      for (auto const& rp : cs.reports) comp.noteReport (rp.first, rp.second);
-      auto d = comp.decide (true, cs.msgs, {});
-      renderOne (cs.name, cs.maxQsos, cs.divisor, cs.msgs, d.scale, nullptr);
+      // Standard +/-1.5 dB cap case
+      ReportCompensation comp15;
+      for (auto const& rp : cs.reports) comp15.noteReport (rp.first, rp.second);
+      auto d15 = comp15.decide (true, cs.msgs, {});
+      renderOne (cs.name + "_1p5db", cs.maxQsos, cs.divisor, cs.msgs, d15.scale, nullptr);
+
+      // Escalated +/-3.0 dB cap case (weak partner W1AAA repeated message after our TX)
+      ReportCompensation comp30;
+      for (auto const& rp : cs.reports)
+        {
+          DecodedInput di;
+          di.fromCall = rp.first;
+          di.toCall = "K5PO";
+          di.kind = MessageKind::Report;
+          di.report = rp.second;
+          comp30.noteDecode (di, "K5PO");
+        }
+      auto dFirst = comp30.decide (true, cs.msgs, {});
+      comp30.noteTransmitted (cs.msgs, dFirst.scale);
+      {
+        DecodedInput rep;
+        rep.fromCall = "W1AAA";
+        rep.toCall = "K5PO";
+        rep.kind = MessageKind::Report;
+        rep.report = cs.reports[0].second;
+        comp30.noteDecode (rep, "K5PO");
+      }
+      auto d30 = comp30.decide (true, cs.msgs, {});
+      renderOne (cs.name + "_3db", cs.maxQsos, cs.divisor, cs.msgs, d30.scale, nullptr);
 
       // Even reference for the same tones, for comparison.
       std::vector<double> even (cs.msgs.size (), 1.0);

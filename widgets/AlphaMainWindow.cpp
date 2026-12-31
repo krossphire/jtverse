@@ -401,6 +401,20 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
   {
     std::string const myCall = mw->m_config.my_callsign ().trimmed ().toUpper ().toStdString ();
     for (auto const& d : feed) m_reportComp.noteDecode (d, myCall);
+    for (auto const& ce : m_reportComp.takeEvents ())
+      {
+        omnijt::SequencerEvent e;
+        e.type = "report-comp";
+        e.slot = -1;
+        e.call = ce.call;
+        e.maxQsos = m_multiQsoSequencer.effectiveMaxQsos ();
+        e.parity = rxParityNow > 0 ? "odd" : "even";
+        e.mode = mw->m_mode.toStdString ();
+        e.band = band.toStdString ();
+        e.reason = ce.reason;
+        e.message = ce.detail;
+        omnijt::Diag::event (e);
+      }
   }
   double const seqMs = static_cast<double> (seqTimer.nsecsElapsed ()) * 1e-6;
   double const decodeMs = m_diagDecodeTimer.isValid () ? static_cast<double> (m_diagDecodeTimer.elapsed ()) : 0.0;
@@ -1145,7 +1159,7 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
       e.parity = lockedParity > 0 ? "odd" : "even";
       e.mode = mw->m_mode.toStdString ();
       e.band = band.toStdString ();
-      e.reason = m_reportComp.lastDecision ().applied ? "balanced" : "even";
+      e.reason = m_reportComp.decisionReason (m_reportComp.lastDecision ());
       e.message = m_reportComp.logText (m_reportComp.lastDecision ());
       omnijt::Diag::event (e);
     }

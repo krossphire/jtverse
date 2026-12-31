@@ -169,7 +169,7 @@ namespace omnijt
     m_slot3WhenNeeded->setToolTip (tr ("Off by default. When on and Max QSOs is 3, every stream is sent at the Max QSOs 2 level (-6.0 dB) while at most 2 slots are in use. When a third station takes slot 3, all streams drop to the 3-stream level (-9.5 dB). The level only changes when a new TX period starts, never mid-transmission. After slot 3 frees, the 3-stream level is kept for at least 2 more TX periods to avoid switching back and forth."));
     prLay->addWidget (m_slot3WhenNeeded);
     m_reportCompensation = new QCheckBox (tr ("Balance power by signal reports"), pr);
-    m_reportCompensation->setToolTip (tr ("On by default. When a partner reports us weaker than the others, gently shift audio share toward that stream. Each stream stays within 3 dB of the even split, and the total amplitude stays the same. Off keeps exact parity."));
+    m_reportCompensation->setToolTip (tr ("On by default. When a partner reports us weaker than the others, gently shift audio share toward that stream within +/-1.5 dB of the even split. After a repeated message from a weak partner, that QSO can escalate up to +/-3 dB if other streams have margin above -17 dB. Total amplitude stays the same. Off keeps exact parity."));
     m_reportCompensation->setChecked (true);
     prLay->addWidget (m_reportCompensation);
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
