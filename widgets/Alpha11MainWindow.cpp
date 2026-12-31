@@ -263,6 +263,22 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
     return false;
   if (txMsgs.empty () || txMsgs == m_mqTx.messages)
     return false;
+  // tweaks: never change the per-stream level mid-period. If this period was
+  // built at the 2-stream level and the late pass would add a third stream,
+  // keep the current waveform; the third station goes out next period.
+  if (m_mqTx.cfg.levelDivisor == 2 && m_mqTx.cfg.maxQsos == 3 && txMsgs.size () > 2)
+    return false;
+  // A station deferred for a weak partner stays deferred for this whole TX period.
+  if (m_slot3WhenNeeded && m_mqTx.cfg.maxQsos == 3 && !m_slot3Level.deferredCall ().empty ())
+    {
+      for (auto const& message : txMsgs)
+        {
+          omnijt::DecodedInput d;
+          if (omnijt::parseFt8Message (message, d) && d.kind != omnijt::MessageKind::CQ
+              && omnijt::normalizeCall (d.toCall) == omnijt::normalizeCall (m_slot3Level.deferredCall ()))
+            return false;
+        }
+    }
 
   bool const isFt4 = (mw->m_mode == "FT4");
   double const periodSec = isFt4 ? 7.5 : 15.0;
@@ -272,7 +288,15 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
     return false;
 
   auto const audio = omnijt::clusterForTxFreq (txMsgs, m_mqTx.txFreq, m_mqTx.xit, m_mqTx.cfg.mode);
-  auto res = omnijt::MultiStreamTx::generate (audio, m_mqTx.cfg);
+  auto swapCfg = m_mqTx.cfg;
+  if (m_reportCompensation)
+    {
+      auto const slots = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
+      swapCfg.streamScales = m_reportComp.weightsForLateSwap (txMsgs, slots);
+      m_reportComp.noteTransmitted (txMsgs, swapCfg.streamScales);
+    }
+  else swapCfg.streamScales.clear ();
+  auto res = omnijt::MultiStreamTx::generate (audio, swapCfg);
   if (!m_txGate.checkBufferAndLatchClip (res))
     return false;
 
@@ -476,6 +500,9 @@ void omnijt::MainWindowBridge::jtverseCheckContextChange ()
 
   if (!reason.isEmpty ())
     {
+      m_multiQsoSequencer.clearAllCooldowns ();
+      m_slot3Level.reset ();
+      m_reportComp.clear ();
       m_jtverseDialDebouncer.reset (static_cast<int64_t> (dial));
       jtverseClearSlotsOnContextChange (reason, prevBand, prevMode, prevDial);
       return;

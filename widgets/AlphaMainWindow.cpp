@@ -398,6 +398,24 @@ void omnijt::MainWindowBridge::runMultiQsoPeriod ()
   auto res = latePass
     ? m_multiQsoSequencer.processLateDecode (feed, rxParityNow, nowSec, band.toStdString (), mw->m_mode.toStdString ())
     : m_multiQsoSequencer.processPeriod (feed, rxParityNow, nowSec, band.toStdString (), mw->m_mode.toStdString ());
+  {
+    std::string const myCall = mw->m_config.my_callsign ().trimmed ().toUpper ().toStdString ();
+    for (auto const& d : feed) m_reportComp.noteDecode (d, myCall);
+    for (auto const& ce : m_reportComp.takeEvents ())
+      {
+        omnijt::SequencerEvent e;
+        e.type = "report-comp";
+        e.slot = -1;
+        e.call = ce.call;
+        e.maxQsos = m_multiQsoSequencer.effectiveMaxQsos ();
+        e.parity = rxParityNow > 0 ? "odd" : "even";
+        e.mode = mw->m_mode.toStdString ();
+        e.band = band.toStdString ();
+        e.reason = ce.reason;
+        e.message = ce.detail;
+        omnijt::Diag::event (e);
+      }
+  }
   double const seqMs = static_cast<double> (seqTimer.nsecsElapsed ()) * 1e-6;
   double const decodeMs = m_diagDecodeTimer.isValid () ? static_cast<double> (m_diagDecodeTimer.elapsed ()) : 0.0;
 
@@ -760,6 +778,9 @@ void omnijt::MainWindowBridge::loadJtverseSettingsTab ()
   v.priority = m_multiQsoSequencer.priorityConfig ();
   v.diag = m_diagConfig;
   v.dupeWindowDays = m_multiQsoSequencer.dupeWindowDays ();
+  v.abandonCooldownMin = m_multiQsoSequencer.abandonCooldownMinutes ();
+  v.slot3WhenNeeded = m_slot3WhenNeeded;
+  v.reportCompensation = m_reportCompensation;
   v.showRecent = m_showRecent;
   v.clearSpot = m_clearSpotEnabled;
   v.recentCount = m_recentCount;
@@ -801,6 +822,10 @@ void omnijt::MainWindowBridge::applyJtverseSettingsTab ()
 
   m_multiQsoSequencer.setPriorityConfig (v.priority);
   m_multiQsoSequencer.setDupeWindowDays (v.dupeWindowDays);
+  m_multiQsoSequencer.setAbandonCooldownMinutes (v.abandonCooldownMin);
+  m_slot3WhenNeeded = v.slot3WhenNeeded;
+  m_reportCompensation = v.reportCompensation;
+  m_reportComp.setEnabled (m_reportCompensation);
   m_showRecent = v.showRecent;
   m_clearSpotEnabled = v.clearSpot;
   m_recentCount = qBound (3, v.recentCount, 6);
@@ -851,6 +876,9 @@ void omnijt::MainWindowBridge::applyJtverseSettingsTab ()
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
+      mw->m_settings->setValue (QStringLiteral ("MultiQSO/AbandonCooldownMin"), m_multiQsoSequencer.abandonCooldownMinutes ());
+      mw->m_settings->setValue (QStringLiteral ("MultiQSO/Slot3WhenNeeded"), m_slot3WhenNeeded);
+      mw->m_settings->setValue (QStringLiteral ("MultiQSO/ReportCompensation"), m_reportCompensation);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/ShowRecent"), m_showRecent);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/ClearSpot"), m_clearSpotEnabled);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/RecentCount"), m_recentCount);
@@ -962,6 +990,18 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
     if (txMsgs.empty ()) return false;
   }
 
+  // tweaks: slot 3 only when needed. Decided here, once per our TX period,
+  // from the QSOs actually selected for this waveform.
+  int slot3Divisor = 0;
+  {
+    int const removed = m_slot3Level.prepare (
+      m_slot3WhenNeeded, maxQsos, txMsgs, m_multiQsoSequencer.qsoSlots (),
+      m_multiQsoSequencer.maxTries (), !m_txGate.dummyLoadTestMode);
+    if (removed >= 0 && removed < static_cast<int> (txSlots.size ()))
+      txSlots.erase (txSlots.begin () + removed);
+    slot3Divisor = m_slot3Level.divisor ();
+  }
+
   omnijt::TxMode const txMode = (mw->m_mode == "FT4") ? omnijt::TxMode::FT4 : omnijt::TxMode::FT8;
   int const txFreq = mw->ui->TxFreqSpinBox->value ();
   double const baseFreq = static_cast<double> (txFreq - pendingXIT (txFreq));
@@ -981,7 +1021,22 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   txcfg.targetPeakDbfs = std::min (m_multiStreamTargetPeakDbfs, -1.0);
   txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode
     || m_txGate.evaluate (maxQsos) == omnijt::TxGateDecision::AllowMultiStream;
+  // Stored in m_mqTx.cfg so late swaps reuse the same level.
+  {
+    txcfg.levelDivisor = slot3Divisor;
+    if (m_slot3WhenNeeded && maxQsos == 3 && m_multiQsoStrip)
+      {
+        m_multiQsoStrip->setTxReadout (static_cast<int> (txMsgs.size ()),
+          -20.0 * std::log10 (static_cast<double> (txcfg.levelDivisor)),
+          std::min (m_multiStreamTargetPeakDbfs, -1.0), true);
+      }
+  }
 
+  {
+    auto const comp = m_reportComp.decide (m_reportCompensation, txMsgs, txSlots);
+    txcfg.streamScales = comp.scale;
+    m_reportComp.noteTransmitted (txMsgs, comp.scale);
+  }
   auto const txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
   QString const band = mw->m_currentBand.isEmpty () ? mw->m_config.bands ()->find (mw->m_freqNominal) : mw->m_currentBand;
 
@@ -1071,7 +1126,44 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   }
   m_pendingMultiStreamTxMsgs.clear ();
   m_multiTxStreams = txRes.numStreams;
-  m_multiTxPendingLog = txRes.numStreams > 1;
+  std::string const levelReason = (m_slot3WhenNeeded && maxQsos == 3) ? m_slot3Level.reason () : std::string ();
+  if (!levelReason.empty ())
+    {
+      omnijt::SequencerEvent e;
+      e.type = "slot3-level";
+      e.slot = m_slot3Level.eventSlot ();
+      e.maxQsos = maxQsos;
+      int const lockedParity = m_multiQsoSequencer.lockedTxParity ();
+      if (lockedParity >= 0)
+        e.parity = lockedParity ? "odd" : "even";
+      else
+        {
+          qint64 const txPeriodMs = (mw->m_mode == "FT4") ? 7500 : 15000;
+          e.parity = ((QDateTime::currentMSecsSinceEpoch () + 1000) / txPeriodMs) % 2 ? "odd" : "even";
+        }
+      e.mode = mw->m_mode.toStdString ();
+      e.band = band.toStdString ();
+      e.call = m_slot3Level.eventCall ();
+      e.reason = levelReason;
+      e.message = m_slot3Level.detail () + " | per-stream divisor " + QString::number (txcfg.levelDivisor).toStdString ()
+                + ", streams " + QString::number (txRes.numStreams).toStdString ();
+      omnijt::Diag::event (e);
+    }
+  if (m_reportCompensation && txMsgs.size () >= 2)
+    {
+      omnijt::SequencerEvent e;
+      e.type = "report-comp";
+      e.slot = -1;
+      e.maxQsos = maxQsos;
+      int const lockedParity = m_multiQsoSequencer.lockedTxParity ();
+      e.parity = lockedParity > 0 ? "odd" : "even";
+      e.mode = mw->m_mode.toStdString ();
+      e.band = band.toStdString ();
+      e.reason = m_reportComp.decisionReason (m_reportComp.lastDecision ());
+      e.message = m_reportComp.logText (m_reportComp.lastDecision ());
+      omnijt::Diag::event (e);
+    }
+  m_multiTxPendingLog = txRes.numStreams > 1 || !levelReason.empty ();
   if (m_multiTxPendingLog)
     {
       QLocale const c = QLocale::c ();
@@ -1085,6 +1177,8 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
         + "," + c.toString (txRes.peakDbfs, 'f', 2)
         + "," + c.toString (txRes.perStreamPowerRelSingleDb, 'f', 2)
         + "," + QStringLiteral ("%1").arg (benchTx ? "dummy-load" : "normal");
+      if (!levelReason.empty ())
+        m_mqTx.logSuffix += QStringLiteral ("; ") + QString::fromStdString (levelReason);
       m_multiTxLogLine = m_mqTx.logPrefix + freqs.join (";") + m_mqTx.logSuffix;
     }
 
@@ -1115,7 +1209,6 @@ void omnijt::MainWindowBridge::jtverseMultiTxStarted ()
 {
   if (!m_multiTxPendingLog || !m_useMultiStreamSentinelThisPeriod || mw->m_tune) return;
   m_multiTxPendingLog = false;
-  if (m_multiTxStreams < 2) return;
   std::string const base = omnijt::Diag::instance ().baseDir ();
   if (!base.empty ())
     {
@@ -1130,7 +1223,7 @@ void omnijt::MainWindowBridge::jtverseMultiTxStarted ()
           f.write (line.toUtf8 ());
         }
     }
-  if (m_multiQsoStrip) m_multiQsoStrip->setMultiTxIndicator (m_multiTxStreams);
+  if (m_multiQsoStrip && m_multiTxStreams >= 2) m_multiQsoStrip->setMultiTxIndicator (m_multiTxStreams);
 }
 
 void omnijt::MainWindowBridge::jtverseUpdateMultiTxIndicator ()
@@ -1433,6 +1526,9 @@ void omnijt::MainWindowBridge::writeSettings ()
 {
   mw->m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
   mw->m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
+  mw->m_settings->setValue ("MultiQSO/AbandonCooldownMin", m_multiQsoSequencer.abandonCooldownMinutes ());
+  mw->m_settings->setValue ("MultiQSO/Slot3WhenNeeded", m_slot3WhenNeeded);
+  mw->m_settings->setValue ("MultiQSO/ReportCompensation", m_reportCompensation);
   mw->m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
   mw->m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
   mw->m_settings->setValue ("MultiQSO/TabsCollapsed", m_jtverseTabsCollapsed);
@@ -1476,6 +1572,10 @@ void omnijt::MainWindowBridge::readSettings ()
 {
   int maxQ = qBound (1, mw->m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
   m_multiQsoSequencer.setDupeWindowDays (mw->m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
+  m_multiQsoSequencer.setAbandonCooldownMinutes (mw->m_settings->value ("MultiQSO/AbandonCooldownMin", 10).toInt ());
+  m_slot3WhenNeeded = mw->m_settings->value ("MultiQSO/Slot3WhenNeeded", false).toBool ();
+  m_reportCompensation = mw->m_settings->value ("MultiQSO/ReportCompensation", true).toBool ();
+  m_reportComp.setEnabled (m_reportCompensation);
   m_showRecent = mw->m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
   m_clearSpotEnabled = mw->m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
   m_jtverseTabsCollapsed = mw->m_settings->value ("MultiQSO/TabsCollapsed", true).toBool ();

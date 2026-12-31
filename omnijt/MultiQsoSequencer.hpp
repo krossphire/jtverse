@@ -320,6 +320,16 @@ public:
   PriorityConfig const& priorityConfig () const { return priority_; }
 
   // alpha4: dupe window in days (1, 2, 3, 7, 30, 60, 90, 365; 0 = anytime in log).
+  // tweaks: cool-down for stations automation abandoned after max tries with no
+  // answer, in minutes (0 = Off, 5, 10, 15, 30). Default 10. Automation (Auto
+  // Call, Auto CQ answers, caller picks) does not pick that exact call again on
+  // the same band and mode until it expires. A manual pick clears it.
+  void setAbandonCooldownMinutes (int minutes) { abandonCooldownMin_ = sanitizeCooldownMinutes (minutes); }
+  int abandonCooldownMinutes () const { return abandonCooldownMin_; }
+  bool isCoolingDown (std::string const& call, int64_t nowUtcSec) const;
+  void clearCooldown (std::string const& call);
+  void clearAllCooldowns () { abandonCooldown_.clear (); singleCooldown_.clear (); }
+
   void setDupeWindowDays (int days) { dupeWindowDays_ = sanitizeDupeWindowDays (days); }
   int dupeWindowDays () const { return dupeWindowDays_; }
   // Latest time this station was worked on band/mode in this session, or -1.
@@ -436,6 +446,11 @@ private:
   std::vector<QsoSlot> slots_;
   WorkedIndex sessionWorked_; // alpha4: base CALL|BAND|MODE -> last worked UTC (rolling window)
   int dupeWindowDays_ = 30;
+  int abandonCooldownMin_ = 10;
+  std::map<std::string, int64_t> abandonCooldown_; // exact call -> retry allowed after (UTC s)
+  std::string cooldownBand_, cooldownMode_;
+  void noteAbandoned (std::string const& call, int64_t nowUtcSec);
+  void syncCooldownContext (std::string const& band, std::string const& mode);
   std::map<std::string, bool> lastCqPota_; // exact call -> most recent CQ was CQ POTA
   struct NextPick {
     DecodedInput input;

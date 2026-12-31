@@ -290,7 +290,14 @@ namespace omnijt
     double const clampedDbfs = std::min (config.targetPeakDbfs, -0.1);
     res.targetPeakLinear = std::pow (10.0, clampedDbfs / 20.0);
     // Constant per-stream level: fixed by maxQsos, NOT by active stream count.
-    res.perStreamGain = res.targetPeakLinear / static_cast<double> (res.maxQsos);
+    int levelDiv = res.maxQsos;
+    if (config.levelDivisor >= 1 && config.levelDivisor <= kMaxStreams)
+      {
+        levelDiv = config.levelDivisor;
+        // Peak bound: the divisor is never below the number of streams sent.
+        if (levelDiv < static_cast<int> (streams.size ())) levelDiv = static_cast<int> (streams.size ());
+      }
+    res.perStreamGain = res.targetPeakLinear / static_cast<double> (levelDiv);
     res.perStreamPowerRelSingleDb = 20.0 * std::log10 (res.perStreamGain / res.targetPeakLinear);
     res.numStreams = static_cast<int> (streams.size ());
 
@@ -361,7 +368,18 @@ namespace omnijt
           res.messagesSent.push_back (trimRight (msgSentBuf, sizeof (msgSentBuf)));
           res.freqsHz.push_back (spec.freqHz);
 
-          double const g = res.perStreamGain;
+          double g = res.perStreamGain;
+          if (config.streamScales.size () == streams.size ())
+            {
+              double scaleSum = 0.0;
+              for (double sc : config.streamScales) scaleSum += sc;
+              double const n = static_cast<double> (streams.size ());
+              double scale = config.streamScales[res.messagesSent.size () - 1];
+              if (!(scale > 0.0) || !std::isfinite (scale)) scale = 1.0;
+              // Hold the amplitude total at the even split. Never raise it.
+              if (scaleSum > n && scaleSum > 0.0) scale *= n / scaleSum;
+              g *= scale;
+            }
           for (int k = 0; k < nwave; ++k)
             {
               sumDouble[static_cast<std::size_t> (k)] +=

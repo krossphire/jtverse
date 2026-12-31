@@ -29,6 +29,9 @@ bool withinPotaGuard (int64_t workedUtcSec, int64_t nowUtcSec);
 
 // Dupe window choices, in days. 0 = "Never (anytime in log)".
 std::vector<int> dupeWindowChoices ();
+// tweaks: abandoned-station cool-down choices in minutes (0 = Off).
+std::vector<int> cooldownChoices ();
+int sanitizeCooldownMinutes (int minutes);
 int sanitizeDupeWindowDays (int days);
 // "1 day", "2 days", "1 week", "30 days", "Never (anytime in log)".
 std::string dupeWindowLabel (int days);

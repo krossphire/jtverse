@@ -76,6 +76,14 @@ std::vector<int> dupeWindowChoices ()
   return {1, 2, 3, 7, 30, 60, 90, 365, 0};
 }
 
+std::vector<int> cooldownChoices () { return {0, 5, 10, 15, 30}; }
+
+int sanitizeCooldownMinutes (int minutes)
+{
+  for (int c : cooldownChoices ()) if (c == minutes) return minutes;
+  return 10;   // default cool-down: 10 minutes
+}
+
 int sanitizeDupeWindowDays (int days)
 {
   for (int c : dupeWindowChoices ()) if (c == days) return days;
