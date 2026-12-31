@@ -212,6 +212,7 @@ set (wsjt_qt_CXXSRCS
   Transceiver/TransceiverFactory.cpp
   Transceiver/PollingTransceiver.cpp
   Transceiver/HamlibTransceiver.cpp
+  Transceiver/HRDMessage.cpp
   Transceiver/HRDTransceiver.cpp
   Transceiver/DXLabSuiteCommanderTransceiver.cpp
   Transceiver/TCITransceiver.cpp
@@ -1855,14 +1856,41 @@ install (DIRECTORY
 # Without these Qt's QSslSocket reports "TLS initialization failed" and
 # PSKReporter spotting fails. Mirrors wsjtx-orig.
 if (WIN32)
-  install (FILES
-    contrib/tls/libssl-1_1.dll
-    contrib/tls/libcrypto-1_1.dll
-    contrib/tls/libssl-1_1-x64.dll
-    contrib/tls/libcrypto-1_1-x64.dll
-    DESTINATION ${CMAKE_INSTALL_BINDIR}
-    #COMPONENT runtime
+  # Bundle OpenSSL runtime DLLs from the build environment.
+  # Qt's QSslSocket loads OpenSSL by filename at runtime; the names depend
+  # on what Qt was built against (libssl-1_1*.dll for older Qt-on-OpenSSL-1.1,
+  # libssl-3-x64.dll for current MSYS2 Qt-on-OpenSSL-3). Glob whatever the
+  # runner provides so SuperFox verification, Update Hamlib, LotW download,
+  # and eQSL keep working as the build environment advances.
+  set (_openssl_msys_prefix "$ENV{MSYSTEM_PREFIX}")
+  if (NOT _openssl_msys_prefix)
+    # JTverse: our Wine/MSYS2 UCRT64 builds run outside an MSYS2 shell, so
+    # MSYSTEM_PREFIX is unset. Use the prefix of the C++ compiler instead
+    # (ucrt64/bin/c++.exe -> ucrt64), falling back to upstream's /mingw64.
+    get_filename_component (_openssl_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component (_openssl_compiler_prefix "${_openssl_compiler_bin}" DIRECTORY)
+    if (_openssl_compiler_prefix AND EXISTS "${_openssl_compiler_prefix}/bin")
+      set (_openssl_msys_prefix "${_openssl_compiler_prefix}")
+    else ()
+      set (_openssl_msys_prefix "/mingw64")
+    endif ()
+  endif ()
+  file (GLOB _openssl_runtime_dlls
+    "${_openssl_msys_prefix}/bin/libssl-*.dll"
+    "${_openssl_msys_prefix}/bin/libcrypto-*.dll"
   )
+  if (_openssl_runtime_dlls)
+    install (FILES ${_openssl_runtime_dlls}
+      DESTINATION ${CMAKE_INSTALL_BINDIR}
+      #COMPONENT runtime
+    )
+  else ()
+    message (WARNING
+      "OpenSSL runtime DLLs not found at ${_openssl_msys_prefix}/bin — "
+      "TLS features (SuperFox, Update Hamlib, LotW, eQSL) will fail on "
+      "installs without OpenSSL in PATH."
+    )
+  endif ()
 endif (WIN32)
 
 #
