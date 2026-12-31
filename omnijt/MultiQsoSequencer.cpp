@@ -933,6 +933,31 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
 {
   PeriodResult result;
   syncCooldownContext (band, mode);
+  // A station that calls us directly during its cool-down ends that cool-down
+  // and is handled under the normal caller rules (dupes, filters, priority).
+  for (auto const& d : decodes)
+    {
+      std::string const from = normalizeCall (d.fromCall);
+      if (from.empty () || from == normalizeCall (myCall_) || normalizeCall (d.toCall) != normalizeCall (myCall_))
+        continue;
+      if (d.kind == MessageKind::CQ) continue;
+      if (abandonCooldown_.count (from) || (singleBridge_ && singleCooldown_.count (from)))
+        {
+          bool const wasCooling = isCoolingDown (from, nowUtcSec)
+            || (singleCooldown_.count (from) && abandonCooldownMin_ > 0 && nowUtcSec < singleCooldown_[from]);
+          clearCooldown (from);
+          if (wasCooling)
+            {
+              SequencerEventInfo ev;
+              ev.type = "cooldown";
+              ev.call = from;
+              ev.reason = "cool-down cleared: station called us directly";
+              ev.message = d.rawMessage;
+              ev.txParity = rxPeriodParity == 0 ? 1 : 0;
+              emitEvent (ev);
+            }
+        }
+    }
   for (auto const& d : decodes) noteCq (d);
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
   int const slotCount = static_cast<int> (slots_.size ());
@@ -1167,20 +1192,9 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           ev.txParity = s.txParity;
           result.droppedCalls.push_back (s.call);
           emitEvent (ev);
-          bool stillCallingUs = false;
-          for (auto const& dd : decodes)
-            {
-              if (normalizeCall (dd.fromCall) == normalizeCall (s.call)
-                  && stripBrackets (dd.toCall) == myCall_)
-                stillCallingUs = true;
-            }
-          // Max QSOs 1 keeps its existing rule: any abandon starts the cool-down.
-          if (true)
-            {
-              if (abandonCooldownMin_ > 0)
-                singleCooldown_[normalizeCall (s.call)] = nowUtcSec + static_cast<int64_t> (abandonCooldownMin_) * 60;
-              noteAbandoned (s.call, nowUtcSec);
-            }
+          if (abandonCooldownMin_ > 0)
+            singleCooldown_[normalizeCall (s.call)] = nowUtcSec + static_cast<int64_t> (abandonCooldownMin_) * 60;
+          noteAbandoned (s.call, nowUtcSec);
           s = QsoSlot {};
           s.index = i;
           continue;
