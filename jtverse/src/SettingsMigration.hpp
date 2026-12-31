@@ -10,7 +10,12 @@
 
 #include <algorithm>
 #include <cctype>
-#include <filesystem>
+#include <cstdio>
+#ifdef _WIN32
+# include <windows.h>
+#else
+# include <sys/stat.h>
+#endif
 #include <fstream>
 #include <map>
 #include <set>
@@ -292,15 +297,34 @@ public:
     return oss.str ();
   }
 
-  // Atomic, backed-up, symlink-refusing file migration.
+  static bool fileExists (std::string const& path)
+  {
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA (path.c_str ());
+    return attr != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat st;
+    return lstat (path.c_str (), &st) == 0;
+#endif
+  }
+
+  static bool isSymlinkPath (std::string const& path)
+  {
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA (path.c_str ());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    struct stat st;
+    return lstat (path.c_str (), &st) == 0 && S_ISLNK (st.st_mode);
+#endif
+  }
+
+  // Atomic, backed-up, symlink-refusing file migration (C++11 portable).
   static bool migrateFile (std::string const& iniPath, SettingsMigrationResult& out)
   {
     out = SettingsMigrationResult {};
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::path p (iniPath);
-    if (!fs::exists (p, ec)) return true;
-    if (fs::is_symlink (p, ec))
+    if (!fileExists (iniPath)) return true;
+    if (isSymlinkPath (iniPath))
       {
         out.error = "Refusing to migrate symlink: " + iniPath;
         return false;
@@ -308,7 +332,7 @@ public:
 
     std::string raw;
     {
-      std::ifstream ifs (p, std::ios::binary);
+      std::ifstream ifs (iniPath.c_str (), std::ios::binary);
       if (!ifs) { out.error = "Cannot open for read: " + iniPath; return false; }
       std::ostringstream ss;
       ss << ifs.rdbuf ();
@@ -318,42 +342,49 @@ public:
     std::string migrated = migrateBytes (raw, out);
     if (out.alreadyMigrated || !out.migrated) return true;
 
-    // Backup without overwriting an existing backup
-    fs::path bak = iniPath + ".pre-settings-v1";
-    for (int n = 1; fs::exists (bak, ec) && n < 1000; ++n)
+    std::string bak = iniPath + ".pre-settings-v1";
+    for (int n = 1; fileExists (bak) && n < 1000; ++n)
       bak = iniPath + ".pre-settings-v1." + std::to_string (n);
-    if (fs::is_symlink (bak, ec))
+    if (isSymlinkPath (bak))
       {
-        out.error = "Refusing to write backup symlink: " + bak.string ();
+        out.error = "Refusing to write backup symlink: " + bak;
         return false;
       }
     {
-      std::ofstream bfs (bak, std::ios::binary | std::ios::trunc);
-      if (!bfs) { out.error = "Cannot create backup: " + bak.string (); return false; }
+      std::ofstream bfs (bak.c_str (), std::ios::binary | std::ios::trunc);
+      if (!bfs) { out.error = "Cannot create backup: " + bak; return false; }
       bfs.write (raw.data (), static_cast<std::streamsize> (raw.size ()));
-      if (!bfs) { out.error = "Backup write failed: " + bak.string (); return false; }
+      if (!bfs) { out.error = "Backup write failed: " + bak; return false; }
     }
-    out.backupPath = bak.string ();
+    out.backupPath = bak;
 
-    fs::path tmp = iniPath + ".migrate.tmp";
-    if (fs::is_symlink (tmp, ec))
+    std::string tmp = iniPath + ".migrate.tmp";
+    if (isSymlinkPath (tmp))
       {
-        out.error = "Refusing to write temp symlink: " + tmp.string ();
+        out.error = "Refusing to write temp symlink: " + tmp;
         return false;
       }
     {
-      std::ofstream tfs (tmp, std::ios::binary | std::ios::trunc);
-      if (!tfs) { out.error = "Cannot open temp file: " + tmp.string (); return false; }
+      std::ofstream tfs (tmp.c_str (), std::ios::binary | std::ios::trunc);
+      if (!tfs) { out.error = "Cannot open temp file: " + tmp; return false; }
       tfs.write (migrated.data (), static_cast<std::streamsize> (migrated.size ()));
-      if (!tfs) { out.error = "Temp write failed: " + tmp.string (); return false; }
+      if (!tfs) { out.error = "Temp write failed: " + tmp; return false; }
     }
-    fs::rename (tmp, p, ec);
-    if (ec)
+#ifdef _WIN32
+    if (!MoveFileExA (tmp.c_str (), iniPath.c_str (), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
       {
-        fs::remove (tmp, ec);
-        out.error = "Atomic rename failed: " + ec.message ();
+        std::remove (tmp.c_str ());
+        out.error = "Atomic replace failed";
         return false;
       }
+#else
+    if (std::rename (tmp.c_str (), iniPath.c_str ()) != 0)
+      {
+        std::remove (tmp.c_str ());
+        out.error = "Atomic rename failed";
+        return false;
+      }
+#endif
     return true;
   }
 };
