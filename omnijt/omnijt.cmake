@@ -21,6 +21,7 @@ set (OMNIJT_QT_CXXSRCS
 )
 
 set (OMNIJT_APP_CXXSRCS
+  widgets/AlphaMainWindow.cpp
   widgets/Alpha4MainWindow.cpp
   widgets/Alpha11MainWindow.cpp
 )

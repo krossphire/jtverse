@@ -4,7 +4,7 @@
 // decode list, the automation dupe window and the fixed 24 h manual dupe rule.
 // Kept out of widgets/mainwindow.cpp; that file only gets small hooks.
 
-#include "widgets/mainwindow.h"
+#include "widgets/AlphaMainWindow.hpp"
 #include "ui_mainwindow.h"
 #include "omnijt/Alpha4Common.hpp"
 #include "omnijt/Theme.hpp"
@@ -12,6 +12,8 @@
 #include "models/Bands.hpp"
 #include "logbook/logbook.h"
 #include "widgets/logqso.h"
+
+extern QString m_hisCall0;
 
 extern "C" {
   void azdist_ (char* MyGrid, char* HisGrid, double* utch, int* nAz, int* nEl,
@@ -90,33 +92,33 @@ int a4Parity (unsigned secOfDay, QString const& mode)
 
 } // namespace
 
-QString MainWindow::jtverseBandNow () const
+QString omnijt::MainWindowBridge::jtverseBandNow () const
 {
-  QString b = m_currentBand.isEmpty () ? m_config.bands ()->find (m_freqNominal) : m_currentBand;
+  QString b = mw->m_currentBand.isEmpty () ? mw->m_config.bands ()->find (mw->m_freqNominal) : mw->m_currentBand;
   return b.trimmed ().toUpper ();
 }
 
-void MainWindow::jtverseAlert (int level, QString const& text)
+void omnijt::MainWindowBridge::jtverseAlert (int level, QString const& text)
 {
   if (!m_multiQsoStrip) return;
   auto lvl = level >= 2 ? omnijt::AlertLevel::Warning : (level == 1 ? omnijt::AlertLevel::Attention : omnijt::AlertLevel::Info);
   m_multiQsoStrip->postAlert (lvl, text, QDateTime::currentSecsSinceEpoch ());
 }
 
-void MainWindow::setupAlpha4 ()
+void omnijt::MainWindowBridge::setupAlpha4 ()
 {
   if (!m_multiQsoStrip) return;
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::dropSlotRequested, this, [this] (int slot) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::dropSlotRequested, mw, [this] (int slot) {
     omnijt::PeriodResult released;
     if (m_multiQsoSequencer.dropAndBackfill (slot, QDateTime::currentSecsSinceEpoch (), &released))
       {
         jtverseAddReleased (released);
         jtverseSyncMultiUi (true);
         if (jtverseMultiOwns () && !m_multiQsoSequencer.hasMultiQsoWork ()
-            && !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ())
+            && !mw->ui->cbAutoCQ->isChecked () && !mw->ui->cbAutoCall->isChecked ())
           {
-            if (m_auto) auto_tx_mode (false);
-            if (m_transmitting || m_tx_when_ready) stopTx2 ();
+            if (mw->m_auto) mw->auto_tx_mode (false);
+            if (mw->m_transmitting || mw->m_tx_when_ready) mw->stopTx2 ();
             m_pendingMultiStreamTxMsgs.clear ();
             m_mqSession = false;
           }
@@ -124,25 +126,25 @@ void MainWindow::setupAlpha4 ()
         refreshAlpha4Next ();
       }
   });
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::pauseSlotRequested, this, [this] (int slot) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::pauseSlotRequested, mw, [this] (int slot) {
     if (m_multiQsoSequencer.togglePauseSlot (slot))
       {
         m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
       }
   });
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::logAndMoveOnRequested, this, [this] (int slot) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::logAndMoveOnRequested, mw, [this] (int slot) {
     int64_t const now = QDateTime::currentSecsSinceEpoch ();
     QString const band = jtverseBandNow ();
     omnijt::CompletedQso q;
     omnijt::PeriodResult released;
-    if (m_multiQsoSequencer.logAndMoveOn (slot, now, band.toStdString (), m_mode.toStdString (), &q, &released))
+    if (m_multiQsoSequencer.logAndMoveOn (slot, now, band.toStdString (), mw->m_mode.toStdString (), &q, &released))
       {
 #if !OMNIJT_RX_ONLY
-        q.live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
+        q.live = q.live && !mw->m_diskData && !m_txGate.dummyLoadTestMode;
 #else
         q.live = false;
 #endif
-        q.dialFreqHz = static_cast<int64_t> (m_freqNominal);
+        q.dialFreqHz = static_cast<int64_t> (mw->m_freqNominal);
         if (q.live) m_multiQsoLogQueue.enqueue (q);
         for (auto& rq : released.released)
           {
@@ -152,10 +154,10 @@ void MainWindow::setupAlpha4 ()
         jtverseAddReleased (released);
         jtverseSyncMultiUi (true);
         if (jtverseMultiOwns () && !m_multiQsoSequencer.hasMultiQsoWork ()
-            && !ui->cbAutoCQ->isChecked () && !ui->cbAutoCall->isChecked ())
+            && !mw->ui->cbAutoCQ->isChecked () && !mw->ui->cbAutoCall->isChecked ())
           {
-            if (m_auto) auto_tx_mode (false);
-            if (m_transmitting || m_tx_when_ready) stopTx2 ();
+            if (mw->m_auto) mw->auto_tx_mode (false);
+            if (mw->m_transmitting || mw->m_tx_when_ready) mw->stopTx2 ();
             m_pendingMultiStreamTxMsgs.clear ();
             m_mqSession = false;
           }
@@ -165,37 +167,37 @@ void MainWindow::setupAlpha4 ()
         jtverseAlert (0, QStringLiteral ("Logged: %1").arg (QString::fromStdString (q.call)));
       }
   });
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::wrapUpToggled, this, [this] (bool active) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::wrapUpToggled, mw, [this] (bool active) {
     jtverseSetWrapUp (active);
   });
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::decodeDroppedOnSlot, this, [this] (int slot, QString const& line) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::decodeDroppedOnSlot, mw, [this] (int slot, QString const& line) {
     m_a4ArmPressMs = 0;
     jtverseManualPickLine (line, slot);
   });
-  connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::recentChipActivated, this, [] (QString const& call) {
+  QObject::connect (m_multiQsoStrip, &omnijt::MultiQsoSlotStrip::recentChipActivated, mw, [] (QString const& call) {
     if (!call.isEmpty ()) QDesktopServices::openUrl (QUrl (QStringLiteral ("https://www.qrz.com/db/") + call));
   });
 
-  m_a4DragBrowser1 = ui->decodedTextBrowser;
-  m_a4DragBrowser2 = ui->decodedTextBrowser2;
-  m_a4DragViewport1 = ui->decodedTextBrowser ? ui->decodedTextBrowser->viewport () : nullptr;
-  m_a4DragViewport2 = ui->decodedTextBrowser2 ? ui->decodedTextBrowser2->viewport () : nullptr;
-  for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})
+  m_a4DragBrowser1 = mw->ui->decodedTextBrowser;
+  m_a4DragBrowser2 = mw->ui->decodedTextBrowser2;
+  m_a4DragViewport1 = mw->ui->decodedTextBrowser ? mw->ui->decodedTextBrowser->viewport () : nullptr;
+  m_a4DragViewport2 = mw->ui->decodedTextBrowser2 ? mw->ui->decodedTextBrowser2->viewport () : nullptr;
+  for (auto * b : {mw->ui->decodedTextBrowser, mw->ui->decodedTextBrowser2})
     {
       if (!b || !b->viewport ()) continue;
-      b->viewport ()->installEventFilter (this);
+      b->viewport ()->installEventFilter (mw);
       b->setAcceptDrops (false);
     }
   m_jtverseDragReady = true;
   applyAlpha4DisplaySettings ();
 }
 
-void MainWindow::applyAlpha4DisplaySettings ()
+void omnijt::MainWindowBridge::applyAlpha4DisplaySettings ()
 {
   if (m_multiQsoStrip) m_multiQsoStrip->setRecentSettings (m_showRecent, m_recentCount);
 }
 
-void MainWindow::refreshAlpha4Next ()
+void omnijt::MainWindowBridge::refreshAlpha4Next ()
 {
   if (!m_multiQsoStrip) return;
   QString next = QString::fromStdString (m_multiQsoSequencer.nextCall ());
@@ -208,21 +210,21 @@ void MainWindow::refreshAlpha4Next ()
 
 // Latest worked time for call on the current band and mode, from the imported
 // log (pre-indexed) and this session. -1 if never.
-int64_t MainWindow::jtverseLastWorked (QString const& call)
+int64_t omnijt::MainWindowBridge::jtverseLastWorked (QString const& call)
 {
   refreshMultiQsoLogIndex ();
   std::string const band = jtverseBandNow ().toStdString ();
-  std::string const mode = m_mode.trimmed ().toUpper ().toStdString ();
+  std::string const mode = mw->m_mode.trimmed ().toUpper ().toStdString ();
   std::string const c = call.toStdString ();
   int64_t const a = m_mqWorkedIndex.lastWorked (c, band, mode);
   int64_t const b = m_multiQsoSequencer.sessionLastWorked (c, band, mode);
   return std::max (a, b);
 }
 
-bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, bool fromDoubleClick)
+bool omnijt::MainWindowBridge::jtverseManualPickLine (QString const& line, int preferredSlot, bool fromDoubleClick)
 {
   if (m_multiQsoSequencer.maxQsos () <= 1) return false;
-  if (m_mode != "FT8" && m_mode != "FT4") return false;
+  if (mw->m_mode != "FT8" && mw->m_mode != "FT4") return false;
 
   QString const clean = line.trimmed ().left (61).remove ("TU; ");
   DecodedText dt {clean};
@@ -232,7 +234,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
 
   // The station we would work: for "A B ..." the sender is B; for a CQ, the CQer.
   QString from = QString::fromStdString (in.fromCall);
-  QString const myCall = m_config.my_callsign ().trimmed ().toUpper ();
+  QString const myCall = mw->m_config.my_callsign ().trimmed ().toUpper ();
   if (from.isEmpty () || a4Plain (from) == myCall)
     {
       // Clicked on our own transmission line or similar: ignore quietly.
@@ -241,7 +243,7 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
   if (in.kind == omnijt::MessageKind::Unknown) return true;
 
   int64_t const now = QDateTime::currentSecsSinceEpoch ();
-  int const parity = a4Parity (dt.timeInSeconds (), m_mode);
+  int const parity = a4Parity (dt.timeInSeconds (), mw->m_mode);
   QString const base = QString::fromStdString (omnijt::normalizeCall (from.toStdString ()));
 
   // Send and log the actual received report, not the default -99 dB value.
@@ -251,21 +253,21 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
   // Enrich like the automatic path (country, distance) for the card.
   {
     QString const grid = QString::fromStdString (in.grid);
-    auto const looked_up = m_logBook.countries ()->lookup (from);
+    auto const looked_up = mw->m_logBook.countries ()->lookup (from);
     in.country = looked_up.entity_name.toStdString ();
     in.continent = AD1CCty::continent (looked_up.continent);
     bool callB4 = false, countryB4 = false, gridB4 = false, contB4 = false, cqzB4 = false, ituzB4 = false;
-    m_logBook.match (from, m_mode, grid, looked_up, callB4, countryB4, gridB4, contB4, cqzB4, ituzB4);
+    mw->m_logBook.match (from, mw->m_mode, grid, looked_up, callB4, countryB4, gridB4, contB4, cqzB4, ituzB4);
     in.neededDxcc = !countryB4 && !looked_up.entity_name.isEmpty ();
     in.newCall = !callB4;
     bool callB4B = false, countryB4B = false;
-    m_logBook.match (from, m_mode, grid, looked_up, callB4B, countryB4B, gridB4, contB4, cqzB4, ituzB4, jtverseBandNow ());
+    mw->m_logBook.match (from, mw->m_mode, grid, looked_up, callB4B, countryB4B, gridB4, contB4, cqzB4, ituzB4, jtverseBandNow ());
     in.neededDxccOnBand = !countryB4B && !looked_up.entity_name.isEmpty ();
-    if (!grid.isEmpty () && !m_config.my_grid ().isEmpty ())
+    if (!grid.isEmpty () && !mw->m_config.my_grid ().isEmpty ())
       {
         double utch = 0.0;
         int nAz = 0, nEl = 0, nDmiles = 0, nDkm = 0, nHotAz = 0, nHotABetter = 0;
-        QByteArray myG = (m_config.my_grid () + "      ").left (6).toLatin1 ();
+        QByteArray myG = (mw->m_config.my_grid () + "      ").left (6).toLatin1 ();
         QByteArray hisG = (grid + "      ").left (6).toLatin1 ();
         azdist_ (myG.data (), hisG.data (), &utch, &nAz, &nEl, &nDmiles, &nDkm, &nHotAz, &nHotABetter, 6, 6);
         if (nDkm > 0) in.distanceKm = static_cast<double> (nDkm);
@@ -304,14 +306,14 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
       m_dupeArm.reset ();
     }
 
-  QString const myGrid = m_config.my_grid ().trimmed ();
-  auto const myCty = m_logBook.countries ()->lookup (myCall);
+  QString const myGrid = mw->m_config.my_grid ().trimmed ();
+  auto const myCty = mw->m_logBook.countries ()->lookup (myCall);
   m_multiQsoSequencer.setMyStation (myCall.toStdString (), myGrid.toStdString (),
                                     AD1CCty::continent (myCty.continent),
                                     myCty.entity_name.isEmpty () ? "United States" : myCty.entity_name.toStdString ());
 
   auto const res = m_multiQsoSequencer.manualAdd (in, parity, now, jtverseBandNow ().toStdString (),
-                                                  m_mode.toStdString (), preferredSlot, dupeConfirmed);
+                                                  mw->m_mode.toStdString (), preferredSlot, dupeConfirmed);
   switch (res.status)
     {
     case omnijt::ManualAddStatus::Added:
@@ -339,17 +341,17 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
   if (res.status == omnijt::ManualAddStatus::Added || res.status == omnijt::ManualAddStatus::Replaced
       || res.status == omnijt::ManualAddStatus::QueuedNext || res.status == omnijt::ManualAddStatus::CycleWait)
     {
-      if (m_specOp == SpecOp::NONE)
+      if (mw->m_specOp == omnijt::SpecOp::NONE)
         {
-          bool const autoOn = ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ();
+          bool const autoOn = mw->ui->cbAutoCQ->isChecked () || mw->ui->cbAutoCall->isChecked ();
           m_mqSession = true;
           m_multiQsoSequencer.setOperatorManual (!autoOn);
           if (!autoOn) jtverseSyncMultiUi (true);
         }
       // alpha12 item 2: honor QuickCall ("Double-click on call sets Tx enable") in multi-QSO mode.
-      if (fromDoubleClick && m_config.quick_call () && !m_auto)
+      if (fromDoubleClick && mw->m_config.quick_call () && !mw->m_auto)
         {
-          auto_tx_mode (true);
+          mw->auto_tx_mode (true);
         }
     }
   if (m_multiQsoStrip)
@@ -360,9 +362,9 @@ bool MainWindow::jtverseManualPickLine (QString const& line, int preferredSlot, 
   return true;
 }
 
-void MainWindow::jtverseMarkDecodeLine (QString const& baseCall, QString const& tag)
+void omnijt::MainWindowBridge::jtverseMarkDecodeLine (QString const& baseCall, QString const& tag)
 {
-  for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})
+  for (auto * b : {mw->ui->decodedTextBrowser, mw->ui->decodedTextBrowser2})
     {
       if (!b) continue;
       QTextCursor cur = b->textCursor ();
@@ -381,7 +383,7 @@ void MainWindow::jtverseMarkDecodeLine (QString const& baseCall, QString const& 
 }
 
 // Quiet grey WORKED tag for decodes inside the automation dupe window.
-void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedInput const& in)
+void omnijt::MainWindowBridge::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedInput const& in)
 {
   QString const from = QString::fromStdString (in.fromCall);
   if (from.isEmpty ()) return;
@@ -391,7 +393,7 @@ void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedI
   if (last < 0 || !m_multiQsoSequencer.autoDupe (in, last, now)) return;
   QString const tag = QStringLiteral ("WORKED ") + QString::fromStdString (omnijt::relativeAgo (last, now));
   QString const msg = dt.messageWords ().join (QLatin1Char (' ')).trimmed ();
-  for (auto * b : {ui->decodedTextBrowser, ui->decodedTextBrowser2})
+  for (auto * b : {mw->ui->decodedTextBrowser, mw->ui->decodedTextBrowser2})
     {
       if (!b) continue;
       // Find the newest block that holds this decode.
@@ -413,7 +415,7 @@ void MainWindow::jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedI
   if (m_multiQsoStrip) m_multiQsoStrip->flashRecentChip (QString::fromStdString (omnijt::normalizeCall (from.toStdString ())));
 }
 
-void MainWindow::jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
+void omnijt::MainWindowBridge::jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
                                       QString const& mode, QString const& rptSent, QString const& rptRcvd)
 {
   // Multi-QSO completions normally come from the sequencer. A stock-logged
@@ -439,14 +441,14 @@ void MainWindow::jtverseNoteStockQso (QDateTime const& on, QString const& call, 
   e.rptSent = rptSent.toStdString ();
   e.rptRcvd = rptRcvd.toStdString ();
   e.timeUtcSec = on.isValid () ? on.toSecsSinceEpoch () : QDateTime::currentSecsSinceEpoch ();
-  auto const cty = m_logBook.countries ()->lookup (call);
+  auto const cty = mw->m_logBook.countries ()->lookup (call);
   e.country = cty.entity_name.toStdString ();
   m_recent.add (e);
   if (m_multiQsoStrip) m_multiQsoStrip->setRecent (m_recent);
 }
 
 // Drag a decode line from either decode window onto a slot card.
-bool MainWindow::jtverseDragFilter (QObject * object, QEvent * event)
+bool omnijt::MainWindowBridge::jtverseDragFilter (QObject * object, QEvent * event)
 {
   // alpha12 item 6: never touch ui->decodedTextBrowser* before setupAlpha4() has run
   // (or during teardown). Using cached QPointers avoids calling viewport() in eventFilter.
@@ -499,31 +501,31 @@ bool MainWindow::jtverseDragFilter (QObject * object, QEvent * event)
 // Tx1-Tx5 and transmits through its single-stream path.
 // ---------------------------------------------------------------------------
 
-bool MainWindow::jtverseSingleAuto () const
+bool omnijt::MainWindowBridge::jtverseSingleAuto () const
 {
   return !m_multiQsoSequencer.multiQsoPathActive ()
-    && (m_mode == "FT8" || m_mode == "FT4")
-    && (ui->cbAutoCQ->isChecked () || ui->cbAutoCall->isChecked ())
-    && !ui->cb_autoCallNext->isChecked ()   // stock Pounce locks onto the operator's call
-    && m_specOp == Configuration::SpecialOperatingActivity::NONE;
+    && (mw->m_mode == "FT8" || mw->m_mode == "FT4")
+    && (mw->ui->cbAutoCQ->isChecked () || mw->ui->cbAutoCall->isChecked ())
+    && !mw->ui->cb_autoCallNext->isChecked ()   // stock Pounce locks onto the operator's call
+    && mw->m_specOp == Configuration::SpecialOperatingActivity::NONE;
 }
 
-void MainWindow::jtverseReleaseSingle ()
+void omnijt::MainWindowBridge::jtverseReleaseSingle ()
 {
-  clearDX ();
-  m_nextCall.clear ();
-  m_priorityCall.clear ();
+  mw->clearDX ();
+  mw->m_nextCall.clear ();
+  mw->m_priorityCall.clear ();
   m_singleAutoCall.clear ();
   m_singleLogged = false;
-  m_bAutoReply = false;
-  m_ntx = 6;
-  ui->txrb6->setChecked (true);
-  m_QSOProgress = CALLING;
-  m_bCallingCQ = ui->cbAutoCQ->isChecked () && m_auto;
-  if (!ui->cbAutoCQ->isChecked () && m_auto) auto_tx_mode (false);
+  mw->m_bAutoReply = false;
+  mw->m_ntx = 6;
+  mw->ui->txrb6->setChecked (true);
+  mw->m_QSOProgress = MainWindow::CALLING;
+  mw->m_bCallingCQ = mw->ui->cbAutoCQ->isChecked () && mw->m_auto;
+  if (!mw->ui->cbAutoCQ->isChecked () && mw->m_auto) mw->auto_tx_mode (false);
 }
 
-void MainWindow::jtverseRunSingleAuto ()
+void omnijt::MainWindowBridge::jtverseRunSingleAuto ()
 {
   std::vector<omnijt::DecodedInput> pending;
   pending.swap (m_pendingMultiQsoDecodes);
@@ -539,24 +541,24 @@ void MainWindow::jtverseRunSingleAuto ()
 #else
   bool const rxOnly = false;
 #endif
-  if (rxOnly || m_diskData || m_transmitting || m_tune) return;
+  if (rxOnly || mw->m_diskData || mw->m_transmitting || mw->m_tune) return;
 
-  bool const autoCq = ui->cbAutoCQ->isChecked ();
+  bool const autoCq = mw->ui->cbAutoCQ->isChecked ();
   // Do not restart Auto CQ after the operator has disabled Enable Tx.
-  if (autoCq && !m_auto) return;
-  if (logQSOTimer.isActive ()) return;
+  if (autoCq && !mw->m_auto) return;
+  if (mw->logQSOTimer.isActive ()) return;
 
-  QString current = ui->dxCallEntry->text ().trimmed ();
-  if (current.isEmpty ()) current = m_hisCall.trimmed ();
+  QString current = mw->ui->dxCallEntry->text ().trimmed ();
+  if (current.isEmpty ()) current = mw->m_hisCall.trimmed ();
 
   if (m_multiQsoSequencer.wrapUpActive ())
     {
       bool const coldOrDone = current.isEmpty ()
-        || (m_singleLogged && !(m_auto && (m_ntx == 4 || m_ntx == 5) && m_QSOProgress >= ROGERS))
-        || (!m_singleLogged && (m_ntx == 1 || m_ntx == 6 || m_QSOProgress == CALLING));
+        || (m_singleLogged && !(mw->m_auto && (mw->m_ntx == 4 || mw->m_ntx == 5) && mw->m_QSOProgress >= MainWindow::ROGERS))
+        || (!m_singleLogged && (mw->m_ntx == 1 || mw->m_ntx == 6 || mw->m_QSOProgress == MainWindow::CALLING));
       if (coldOrDone)
         {
-          if (!current.isEmpty () && !m_singleLogged && m_ntx == 1) jtverseReleaseSingle ();
+          if (!current.isEmpty () && !m_singleLogged && mw->m_ntx == 1) jtverseReleaseSingle ();
           jtverseFinishWrapUp ();
           return;
         }
@@ -567,29 +569,29 @@ void MainWindow::jtverseRunSingleAuto ()
       if (m_singleLogged)
         {
           // Let stock sequencing finish a final RR73 or 73 before moving on.
-          if (m_auto && (m_ntx == 4 || m_ntx == 5) && m_QSOProgress >= ROGERS) return;
+          if (mw->m_auto && (mw->m_ntx == 4 || mw->m_ntx == 5) && mw->m_QSOProgress >= MainWindow::ROGERS) return;
           current.clear ();
         }
-      else if (m_ntx == 6 || m_QSOProgress == CALLING)
+      else if (mw->m_ntx == 6 || mw->m_QSOProgress == MainWindow::CALLING)
         {
           current.clear ();
         }
-      else if (m_ntx == 5)
+      else if (mw->m_ntx == 5)
         {
           return;   // final 73 is pending
         }
     }
 
-  QString const myCall = m_config.my_callsign ().trimmed ();
-  QString const myGrid = m_config.my_grid ().trimmed ();
-  auto const myCty = m_logBook.countries ()->lookup (myCall);
+  QString const myCall = mw->m_config.my_callsign ().trimmed ();
+  QString const myGrid = mw->m_config.my_grid ().trimmed ();
+  auto const myCty = mw->m_logBook.countries ()->lookup (myCall);
   m_multiQsoSequencer.setMyStation (
     myCall.toStdString (), myGrid.toStdString (), AD1CCty::continent (myCty.continent),
     myCty.entity_name.isEmpty () ? "United States" : myCty.entity_name.toStdString ());
   m_multiQsoSequencer.setMode (autoCq ? omnijt::SequencerMode::Run : omnijt::SequencerMode::Hunt);
 
   int const rxParity = m_lastMultiQsoRxParity;
-  if (!m_filterCacheValid) rebuildFilterCache ();
+  if (!mw->m_filterCacheValid) mw->rebuildFilterCache ();
 
   std::vector<omnijt::DecodedInput> feed;
   std::vector<int> source;
@@ -607,10 +609,10 @@ void MainWindow::jtverseRunSingleAuto ()
         && omnijt::normalizeCall (d.fromCall) == omnijt::normalizeCall (current.toStdString ());
       QString const from = QString::fromStdString (d.fromCall);
       bool excluded = static_cast<int> (i) >= filteredLines.size () || filteredLines[static_cast<int> (i)];
-      if (m_ignoredStationsCache.contains (from)
-          || m_ignoredStationsCache.contains (Radio::base_callsign (from))) excluded = true;
+      if (mw->m_ignoredStationsCache.contains (from)
+          || mw->m_ignoredStationsCache.contains (Radio::base_callsign (from))) excluded = true;
       if (d.periodParity != rxParity) excluded = true;
-      if (!autoCq && m_TxFirstLock && ui->txFirstCheckBox->isChecked () != (d.periodParity != 0)) excluded = true;
+      if (!autoCq && mw->m_TxFirstLock && mw->ui->txFirstCheckBox->isChecked () != (d.periodParity != 0)) excluded = true;
 
       if (excluded && !isCurrent) continue;
       auto it = callersOf.find (d.fromCall);
@@ -630,7 +632,7 @@ void MainWindow::jtverseRunSingleAuto ()
     {
       state.manual = m_singleAutoCall.isEmpty ()
         || omnijt::normalizeCall (m_singleAutoCall.toStdString ()) != omnijt::normalizeCall (current.toStdString ());
-      switch (m_ntx)
+      switch (mw->m_ntx)
         {
         case 1: state.step = omnijt::QsoStep::Grid; break;
         case 2: state.step = omnijt::QsoStep::Report; break;
@@ -643,7 +645,7 @@ void MainWindow::jtverseRunSingleAuto ()
 
   auto const decision = m_multiQsoSequencer.processSingle (
     feed, state, rxParity, QDateTime::currentSecsSinceEpoch (),
-    jtverseBandNow ().toStdString (), m_mode.toStdString ());
+    jtverseBandNow ().toStdString (), mw->m_mode.toStdString ());
 
   if (decision.action == omnijt::SingleAction::None) return;
   if (decision.action == omnijt::SingleAction::Drop)
@@ -664,21 +666,21 @@ void MainWindow::jtverseRunSingleAuto ()
     }
 
   // Reset stock QSO fields, keeping Tx enabled only if we immediately replace it.
-  bool const wasAuto = m_auto;
-  clearDX ();
-  m_nextCall.clear ();
-  m_priorityCall.clear ();
+  bool const wasAuto = mw->m_auto;
+  mw->clearDX ();
+  mw->m_nextCall.clear ();
+  mw->m_priorityCall.clear ();
   m_singleLogged = false;
-  set_dateTimeQSO (-1);
+  mw->set_dateTimeQSO (-1);
 
   DecodedText chosen {lines[idx]};
-  m_bDoubleClicked = true;
-  extern QString m_hisCall0; m_hisCall0 = m_hisCall;
-  m_bAutoReply = autoCq;
-  processMessage (chosen, Qt::NoModifier);
-  m_bDoubleClicked = false;
+  mw->m_bDoubleClicked = true;
+  ::m_hisCall0 = mw->m_hisCall;
+  mw->m_bAutoReply = autoCq;
+  mw->processMessage (chosen, Qt::NoModifier);
+  mw->m_bDoubleClicked = false;
 
-  QString const selected = ui->dxCallEntry->text ().trimmed ();
+  QString const selected = mw->ui->dxCallEntry->text ().trimmed ();
   if (selected.isEmpty ()
       || omnijt::normalizeCall (selected.toStdString ()) != omnijt::normalizeCall (decision.call))
     {
@@ -687,30 +689,30 @@ void MainWindow::jtverseRunSingleAuto ()
       return;
     }
   m_singleAutoCall = selected;
-  tx_watchdog (false);
-  if (!m_auto || !wasAuto) auto_tx_mode (true);
+  mw->tx_watchdog (false);
+  if (!mw->m_auto || !wasAuto) mw->auto_tx_mode (true);
 }
 
 // ---------------------------------------------------------------------------
 // alpha9 helpers
 
-bool MainWindow::jtverseMultiOwns () const
+bool omnijt::MainWindowBridge::jtverseMultiOwns () const
 {
   return m_multiQsoSequencer.multiQsoPathActive ()
-    && (m_mode == "FT8" || m_mode == "FT4")
-    && m_specOp == SpecOp::NONE
+    && (mw->m_mode == "FT8" || mw->m_mode == "FT4")
+    && mw->m_specOp == omnijt::SpecOp::NONE
     && (m_mqSession || m_multiQsoSequencer.hasMultiQsoWork ())
-    && !m_twoToneActive && !m_tune;
+    && !m_twoToneActive && !mw->m_tune;
 }
 
-void MainWindow::jtverseSyncMultiUi (bool rebuildTx)
+void omnijt::MainWindowBridge::jtverseSyncMultiUi (bool rebuildTx)
 {
   if (!jtverseMultiOwns ()) return;
   jtverseSyncMultiUiImpl (rebuildTx);
   jtverseUpdateTxMarkers ();
 }
 
-void MainWindow::jtverseSyncMultiUiImpl (bool rebuildTx)
+void omnijt::MainWindowBridge::jtverseSyncMultiUiImpl (bool rebuildTx)
 {
   int const maxQsos = std::min (m_multiQsoSequencer.effectiveMaxQsos (), omnijt::MultiStreamTx::kMaxStreams);
   if (rebuildTx)
@@ -736,15 +738,15 @@ void MainWindow::jtverseSyncMultiUiImpl (bool rebuildTx)
     for (auto const& s : m_multiQsoSequencer.qsoSlots ())
       if (!s.nextTxMessage.empty ()) { txParity = s.txParity; break; }
   // Keep Tx even/1st aligned with active slots' locked TX parity (unless operator locked TxFirst).
-  if (txParity >= 0 && !m_transmitting && !m_TxFirstLock)
+  if (txParity >= 0 && !mw->m_transmitting && !mw->m_TxFirstLock)
     {
       bool const first = txParity == 0;
-      if (ui->txFirstCheckBox->isChecked () != first) ui->txFirstCheckBox->setChecked (first);
-      m_txFirst = first;
+      if (mw->ui->txFirstCheckBox->isChecked () != first) mw->ui->txFirstCheckBox->setChecked (first);
+      mw->m_txFirst = first;
     }
 }
 
-void MainWindow::jtverseAddReleased (omnijt::PeriodResult const& res)
+void omnijt::MainWindowBridge::jtverseAddReleased (omnijt::PeriodResult const& res)
 {
   for (auto const& q : res.released)
     {
@@ -759,17 +761,17 @@ void MainWindow::jtverseAddReleased (omnijt::PeriodResult const& res)
   if (!res.released.empty () && m_multiQsoStrip) m_multiQsoStrip->setRecent (m_recent);
 }
 
-void MainWindow::jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> completed)
+void omnijt::MainWindowBridge::jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> completed)
 {
   int const maxQsos = m_multiQsoSequencer.effectiveMaxQsos ();
   for (auto q : completed)
     {
 #if !OMNIJT_RX_ONLY
-      q.live = q.live && !m_diskData && !m_txGate.dummyLoadTestMode;
+      q.live = q.live && !mw->m_diskData && !m_txGate.dummyLoadTestMode;
 #else
       q.live = false;
 #endif
-      if (q.dialFreqHz <= 0) q.dialFreqHz = static_cast<int64_t> (m_freqNominal);
+      if (q.dialFreqHz <= 0) q.dialFreqHz = static_cast<int64_t> (mw->m_freqNominal);
       m_multiQsoSequencer.markReleasedOrigin (q.call, q.live, q.dialFreqHz);
       if (q.live) m_multiQsoLogQueue.enqueue (q);
       omnijt::Diag::instance ().recordQsoOutcome (maxQsos, true, 4);
@@ -780,68 +782,68 @@ void MainWindow::jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> comp
     }
 }
 
-void MainWindow::jtverseFlushRr73SentLogs ()
+void omnijt::MainWindowBridge::jtverseFlushRr73SentLogs ()
 {
   auto completed = m_multiQsoSequencer.flushCompletedRr73Sent (
     QDateTime::currentSecsSinceEpoch (),
     jtverseBandNow ().toStdString (),
-    m_mode.toStdString ());
+    mw->m_mode.toStdString ());
   if (completed.empty ()) return;
   jtverseEnqueueCompleted (std::move (completed));
   if (m_multiQsoStrip) m_multiQsoStrip->updateSlots (m_multiQsoSequencer.qsoSlots ());
 }
 
-void MainWindow::jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q)
+void omnijt::MainWindowBridge::jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q)
 {
   // Use the stock logger so the contact reaches wsjtx.log, wsjtx_log.adi and
   // the external logger. Preserve the stock controls used by other streams.
-  auto const his = m_hisCall;
-  auto const hisGrid = m_hisGrid;
-  auto const dxCall = ui->dxCallEntry->text ();
-  auto const dxGrid = ui->dxGridEntry->text ();
-  auto const sent = m_rptSent;
-  auto const rcvd = m_rptRcvd;
-  auto const progress = m_QSOProgress;
-  auto const ntx = m_ntx;
-  auto const dateOn = m_dateTimeQSOOn;
-  QStringList const tx = {ui->tx1->text (), ui->tx2->text (), ui->tx3->text (), ui->tx4->text ()};
-  auto const tx5 = ui->tx5->currentText ();
-  auto const tx6 = ui->tx6->text ();
+  auto const his = mw->m_hisCall;
+  auto const hisGrid = mw->m_hisGrid;
+  auto const dxCall = mw->ui->dxCallEntry->text ();
+  auto const dxGrid = mw->ui->dxGridEntry->text ();
+  auto const sent = mw->m_rptSent;
+  auto const rcvd = mw->m_rptRcvd;
+  auto const progress = mw->m_QSOProgress;
+  auto const ntx = mw->m_ntx;
+  auto const dateOn = mw->m_dateTimeQSOOn;
+  QStringList const tx = {mw->ui->tx1->text (), mw->ui->tx2->text (), mw->ui->tx3->text (), mw->ui->tx4->text ()};
+  auto const tx5 = mw->ui->tx5->currentText ();
+  auto const tx6 = mw->ui->tx6->text ();
 
   QDateTime const on = QDateTime::fromSecsSinceEpoch (q.timeOnUtcSec, Qt::UTC);
   QDateTime const off = QDateTime::fromSecsSinceEpoch (
       q.timeOffUtcSec > 0 ? q.timeOffUtcSec : q.timeOnUtcSec, Qt::UTC);
-  qint64 const dial = q.dialFreqHz > 0 ? q.dialFreqHz : static_cast<qint64> (m_freqNominal);
+  qint64 const dial = q.dialFreqHz > 0 ? q.dialFreqHz : static_cast<qint64> (mw->m_freqNominal);
   qint64 const txOffset = q.txFreqHz > 0 ? static_cast<qint64> (q.txFreqHz)
-                                         : static_cast<qint64> (ui->TxFreqSpinBox->value ());
+                                         : static_cast<qint64> (mw->ui->TxFreqSpinBox->value ());
   QString received = QString::fromStdString (q.rptRcvd);
   if (received.startsWith ('R')) received.remove (0, 1);
 
   m_mqWritingLiveLog = true;
-  m_logDlg->initLogQSO (QString::fromStdString (q.call), QString::fromStdString (q.grid),
+  mw->m_logDlg->initLogQSO (QString::fromStdString (q.call), QString::fromStdString (q.grid),
                        QString::fromStdString (q.mode), QString::fromStdString (q.rptSent), received,
                        on, off, dial + txOffset, false, QString {}, QString {}, true);
   m_mqWritingLiveLog = false;
 
-  m_hisCall = his; m_hisGrid = hisGrid;
-  ui->dxCallEntry->setText (dxCall);
-  ui->dxGridEntry->setText (dxGrid);
-  m_rptSent = sent; m_rptRcvd = rcvd;
-  m_QSOProgress = progress;
-  m_dateTimeQSOOn = dateOn;
-  ui->tx1->setText (tx[0]); ui->tx2->setText (tx[1]);
-  ui->tx3->setText (tx[2]); ui->tx4->setText (tx[3]);
-  ui->tx5->setCurrentText (tx5);
-  ui->tx6->setText (tx6);
-  m_ntx = ntx;
+  mw->m_hisCall = his; mw->m_hisGrid = hisGrid;
+  mw->ui->dxCallEntry->setText (dxCall);
+  mw->ui->dxGridEntry->setText (dxGrid);
+  mw->m_rptSent = sent; mw->m_rptRcvd = rcvd;
+  mw->m_QSOProgress = progress;
+  mw->m_dateTimeQSOOn = dateOn;
+  mw->ui->tx1->setText (tx[0]); mw->ui->tx2->setText (tx[1]);
+  mw->ui->tx3->setText (tx[2]); mw->ui->tx4->setText (tx[3]);
+  mw->ui->tx5->setCurrentText (tx5);
+  mw->ui->tx6->setText (tx6);
+  mw->m_ntx = ntx;
   switch (ntx)
     {
-    case 1: ui->txrb1->setChecked (true); break;
-    case 2: ui->txrb2->setChecked (true); break;
-    case 3: ui->txrb3->setChecked (true); break;
-    case 4: ui->txrb4->setChecked (true); break;
-    case 5: ui->txrb5->setChecked (true); break;
-    case 6: ui->txrb6->setChecked (true); break;
+    case 1: mw->ui->txrb1->setChecked (true); break;
+    case 2: mw->ui->txrb2->setChecked (true); break;
+    case 3: mw->ui->txrb3->setChecked (true); break;
+    case 4: mw->ui->txrb4->setChecked (true); break;
+    case 5: mw->ui->txrb5->setChecked (true); break;
+    case 6: mw->ui->txrb6->setChecked (true); break;
     default: break;
     }
 }

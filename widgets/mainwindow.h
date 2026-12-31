@@ -11,7 +11,6 @@
 #include <QProcess>
 #include <QProgressBar>
 #include <QTimer>
-class QToolButton;
 #include <QDateTime>
 #include <QList>
 #include <QAudioDeviceInfo>
@@ -44,22 +43,6 @@ class QToolButton;
 #include "Network/PSKReporter.hpp"
 #include "UDPExamples/MessageServer.hpp"
 #include "logbook/logbook.h"
-#include "omnijt/MultiQsoSequencer.hpp"
-#include "omnijt/LogQueue.hpp"
-#include "omnijt/MultiStreamTx.hpp"
-#include "omnijt/Alpha11Tx.hpp"
-#include "omnijt/DummyLoadBench.hpp"
-#include "omnijt/Diag.hpp"
-#include <QElapsedTimer>
-#include "omnijt/MultiQsoSlotStrip.hpp"
-#include "omnijt/Alpha11Ui.hpp"
-#include "omnijt/ClearSpot.hpp"
-#include "widgets/displaytext.h"
-#include <QPair>
-#include "omnijt/JtverseSettingsTab.hpp"
-
-class QComboBox;
-class QCheckBox;
 #include "astro.h"
 #include "MessageBox.hpp"
 #include "Network/NetworkAccessManager.hpp"
@@ -130,10 +113,13 @@ class MultiSettings;
 class EqualizationToolsDialog;
 class DecodedText;
 
+namespace omnijt { struct MainWindowBridge; } // JTverse hook
+
 class MainWindow
   : public MultiGeometryWidget<3, QMainWindow>
 {
   Q_OBJECT;
+  friend struct omnijt::MainWindowBridge; // JTverse hook
 
 public:
   using Frequency = Radio::Frequency;
@@ -168,7 +154,6 @@ public slots:
   void readFromStdout();
   void p1ReadFromStdout();
   void setXIT(int n, Frequency base = 0u);
-  int pendingXIT(int txFreqHz) const;
   void setFreq4(int rxFreq, int txFreq);
   void msgAvgDecode2();
   void fastPick(int x0, int x1, int y);
@@ -750,7 +735,6 @@ private:
   bool    m_bEchoTxed;
   bool    m_bFastMode;
   bool    m_bFast9;
-  bool    m_skipWriteSettingsOnClose {false};
   bool    m_bFastDecodeCalled;
   bool    m_bDoubleClickAfterCQnnn;
   bool    m_bRefSpec;
@@ -1107,7 +1091,7 @@ private:
   void useNextCall();
   void abortQSO();
   void updateRate();
-  void write_all(QString txRx, QString message, int txFreqOverride = -1);
+  void write_all(QString txRx, QString message, int txFreqOverride = -1); // JTverse hook
   bool isWorked(int itype, QString key, float fMHz=0, QString="");
 
   QString save_wave_file (QString const& name
@@ -1164,205 +1148,7 @@ private:
 #ifdef FOX_OTP
   QString foxOTPcode();
 #endif
-
-  // JTverse multi-QSO wiring
-  void setupMultiQsoUi ();
-  void collectMultiQsoDecode (DecodedText const& dt, bool isFiltered = false);
-  void runMultiQsoPeriod ();
-  void drainMultiQsoLogQueue ();
-  QComboBox * m_maxQsosCombo {nullptr};
-  omnijt::MultiQsoSlotStrip * m_multiQsoStrip {nullptr};
-  omnijt::MultiQsoSequencer m_multiQsoSequencer {1};
-  omnijt::LogQueue m_multiQsoLogQueue {2000};
-  QTimer m_multiQsoLogTimer;
-  std::vector<omnijt::DecodedInput> m_pendingMultiQsoDecodes;
-  int m_lastMultiQsoRxParity {0};
-  int m_totalLiveLogged {0};
-
-  // JTverse Multi-Stream TX & Diagnostics (alpha3/alpha6)
-  void setupDiagnosticsUi ();
-  void updateJtverseWindowTitle ();
-  bool prepareMultiStreamTxWaveform ();
-  QString pendingLiveLogPath () const;
-  void replayPendingLiveLogFile ();
-  void indexMultiQsoAdifRecord (QString const& rec);
-  void notifyTxBlockedByGate (omnijt::TxGateDecision decision);
-  double m_multiStreamTargetPeakDbfs {-1.0};
-  omnijt::TxGateState m_txGate; // dummyLoadTestMode is NEVER persisted; OFF at every launch
-  // alpha7 dummy-load bench extras
-  omnijt::BenchPowerState m_benchPower;   // never persisted
-  int m_benchStreamSelector {1};          // never persisted
-  QString m_benchLastBand;
-  bool m_benchBandSeen {false};
-  bool m_twoToneActive {false};
-  bool m_benchApplyingSlider {false};
-  void setDummyLoadMode (bool on, QString const& offReason);
-  void benchCheckBandChange (QString const& band);
-  void refreshBenchUi ();
-  void onTwoToneRequested (bool start);
-  void stopTwoTone (QString const& why);
-  void writeDummyLoadLog (omnijt::DummyLoadLogRow row);
-  QString saveDummyLoadWav (std::vector<int16_t> const& pcm, int sampleRate, int streams, bool twoTone);
-  bool dummyLoadPathActive () const;
-  bool multiStreamPathActive () const;
-  void jtverseMultiTxStarted ();
-  void jtverseUpdateMultiTxIndicator ();
-  int m_multiTxStreams {0};
-  bool m_multiTxPendingLog {false};
-  QString m_multiTxLogLine;
-  int dummyLoadStreamCap (int activeSlots) const;
-  std::vector<std::string> m_pendingMultiStreamTxMsgs;
-  bool m_useMultiStreamSentinelThisPeriod {false};
-  qint64 m_lastTxBlockedAlertBucket {-1};
-  qint64 m_lastTxPrepareFailBucket {-1};
-  omnijt::DiagConfig m_diagConfig;
-  QElapsedTimer m_diagDecodeTimer;
-
-  // JTverse settings tab (alpha3)
-  void setupJtverseSettingsTab ();
-  void loadJtverseSettingsTab ();
-  void applyJtverseSettingsTab ();
-  void openJtverseSettingsTab ();
-  void refreshMultiQsoLogIndex ();
-  QString jtverseStateForCall (QString const& call);
-  omnijt::JtverseSettingsTab * m_jtverseTab {nullptr};
-  QSet<QString> m_mqWorkedPrefixes;
-  QSet<QString> m_mqWorkedStates;
-  QSet<QString> m_mqWorkedToday;   // CALL|BAND|MODE|YYYYMMDD (UTC) from the imported log
-  QDateTime m_mqLogIndexStamp;
-  bool m_mqLogIndexValid {false};
-  bool m_mqStateDbAvailable {false};
-
-  // JTverse alpha4: Recent row, alerts, click-to-add, dupe window
-  bool jtverseSingleAuto () const;
-  void jtverseRunSingleAuto ();
-  void jtverseReleaseSingle ();
-  QVector<QString> m_singleDecodeLines;
-  QVector<bool> m_singleDecodeFiltered;
-  bool m_singleApplying {false};
-  QString m_singleAutoCall;
-  bool m_singleLogged {false};
-
-  void setupAlpha4 ();
-  void applyAlpha4DisplaySettings ();
-  void refreshAlpha4Next ();
-  void jtverseAlert (int level, QString const& text);
-  bool jtverseManualPickLine (QString const& line, int preferredSlot, bool fromDoubleClick = false);
-  void jtverseMarkDecodeLine (QString const& baseCall, QString const& tag);
-  void jtverseTagWorkedDecode (DecodedText const& dt, omnijt::DecodedInput const& in);
-  void jtverseNoteStockQso (QDateTime const& on, QString const& call, QString const& grid,
-                            QString const& mode, QString const& rptSent, QString const& rptRcvd);
-  bool jtverseDragFilter (QObject * object, QEvent * event);
-  bool m_jtverseDragReady {false};
-  QPointer<QWidget> m_a4DragViewport1;
-  QPointer<QWidget> m_a4DragViewport2;
-  QPointer<QTextEdit> m_a4DragBrowser1;
-  QPointer<QTextEdit> m_a4DragBrowser2;
-  int64_t jtverseLastWorked (QString const& call);
-  QString jtverseBandNow () const;
-  omnijt::RecentList m_recent;
-  omnijt::DupeArm m_dupeArm;
-  omnijt::WorkedIndex m_mqWorkedIndex;   // base CALL|BAND|MODE -> latest worked UTC, imported log
-  // alpha9: multi-QSO operation with Auto CQ and Auto Call both off
-  bool jtverseMultiOwns () const;
-  void jtverseSyncMultiUi (bool rebuildTx);
-  void jtverseSyncMultiUiImpl (bool rebuildTx);
-  void jtverseAddReleased (omnijt::PeriodResult const& res);
-  void jtverseEnqueueCompleted (std::vector<omnijt::CompletedQso> completed);
-  void jtverseFlushRr73SentLogs ();
-  void jtverseWriteLiveMultiLog (omnijt::CompletedQso const& q);
-  bool m_mqSession {false};
-  bool m_mqWritingLiveLog {false};
-  qint64 m_mqFirstPassMs {0};
-  std::vector<omnijt::StreamSpec> m_mqEchoStreams;
-
-  // alpha11: waterfall markers and mid-TX frequency changes
-  void jtverseRememberPendingSlots ();
-  void jtverseUpdateTxMarkers ();
-  bool jtverseRetuneMultiTx (int n, Frequency base);
-  void jtversePollMultiTxRetune ();
-  void jtverseCommitMultiTxRetune ();
-  void jtverseFlushMultiTxEcho ();
-  void jtverseEndMultiTx ();
-  bool jtverseRefreshActiveMultiTx (std::vector<std::string> const& txMsgs);
-  std::vector<int> m_mqPendingSlots;
-
-  // alpha11: compact multi-QSO layout, finishing note, decode-pass dedupe.
-  void jtverseUpdateCompactLayout ();
-  void jtverseUpdateFinishingNote ();
-  bool jtverseCompactLayoutWanted () const;
-  omnijt::DecodeDedupeDecision jtverseDedupeDecode (int window, DecodedText const& dt);
-  bool jtverseUpdateDisplayedSnr (QTextEdit * edit, DecodedText const& dt, int oldSnr, int newSnr);
-  bool m_jtverseCompactLayout {false};
-  QList<QPair<QWidget *, bool>> m_jtverseHiddenWidgets;
-  QByteArray m_jtverseStockSplitter;
-  omnijt::DecodePassDeduper m_jtverseDecodeDeduper;
-  bool m_jtverseSkipLeftDisplay {false};
-  bool m_jtverseSkipRightDisplay {false};
-  QTimer m_jtverseLayoutTimer;
-  // alpha12: collapsible lower-right tab panel & QSY slot clearing
-  void jtverseEnsureTabToggleButton ();
-  void jtverseApplyTabCollapse ();
-  void jtverseCheckContextChange ();
-  void jtverseClearSlotsOnContextChange (QString const& reason, QString const& prevBand,
-                                         QString const& prevMode, Frequency prevDial);
-  void jtverseSetWrapUp (bool active);
-  void jtverseFinishWrapUp ();
-  QToolButton * m_jtverseTabsToggle {nullptr};
-  bool m_jtverseTabsCollapsed {true};
-  bool m_jtverseControlsWasHidden {false};
-  QString m_jtverseLastBand;
-  QString m_jtverseLastMode;
-  Frequency m_jtverseLastDialFreq {0};
-  omnijt::DialMoveDebouncer m_jtverseDialDebouncer;
-
-  // alpha11 item 5: clear-spot TX placement.
-  void jtverseNoteDecodeForClearSpot (DecodedText const& dt);
-  void jtverseMaybePlaceTx ();
-  bool m_clearSpotEnabled {true};
-  bool m_clearSpotManualOverride {false};
-  bool m_clearSpotApplying {false};
-  bool m_clearSpotWatchUser {false};
-  bool m_clearSpotWasBusy {false};
-  std::vector<float> m_clearSpotSpectrumPrev;
-  std::vector<omnijt::SpotDecode> m_clearSpotDecodesCur;
-  std::vector<omnijt::SpotDecode> m_clearSpotDecodesPrev;
-  QString m_clearSpotPeriod;
-  std::vector<omnijt::SpotPeriod> m_clearSpotHistory;
-  QString m_clearSpotHistoryPeriod;
-  omnijt::ClearSpotState m_clearSpotState;
-  bool m_clearSpotQsoEnded {false};
-  QTimer m_mqTxTimer;
-  struct JtverseTxState
-  {
-    bool active {false};
-    bool retune {false};
-    bool applying {false};
-    int txFreq {0};
-    int xit {0};
-    int rejected {-1};
-    std::vector<int> slotIds;
-    std::vector<std::string> messages;
-    omnijt::MultiStreamTxConfig cfg;
-    bool initialEchoDone {false};
-    bool echoDue {false};
-    bool pending {false};
-    int pendingFreq {0};
-    int pendingXit {0};
-    Frequency pendingBase {0};
-    std::vector<omnijt::StreamSpec> pendingLogical;
-    std::vector<double> pendingAudio;
-    qint64 pendingSince {0};
-    QString logPrefix;
-    QString logSuffix;
-  };
-  JtverseTxState m_mqTx;
-
-  bool m_showRecent {true};
-  int m_recentCount {6};
-  QPoint m_a4DragStart;
-  QString m_a4DragLine;
-  qint64 m_a4ArmPressMs {0};
+  std::unique_ptr<omnijt::MainWindowBridge> m_jtv; // JTverse hook
 };
 
 extern int killbyname(const char* progName);
