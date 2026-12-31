@@ -1,0 +1,54 @@
+name: JTverse Upstream Test-Merge (Read-Only)
+
+on:
+  schedule:
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Dry-merge latest WSJT-Z and WSJT-X tags
+        run: |
+          set -euo pipefail
+          git remote add --no-tags wsjt-z https://github.com/sq9fve/wsjt-z.git
+          git remote set-url --push wsjt-z DISABLED
+          git remote add --no-tags wsjt-x https://github.com/WSJTX/wsjtx.git
+          git remote set-url --push wsjt-x DISABLED
+          git fetch --no-tags wsjt-z '+refs/tags/*:refs/tags-wsjtz/*'
+          git fetch --no-tags wsjt-x '+refs/tags/*:refs/tags-wsjtx/*'
+
+          check_ref() {
+            local label="$1" ref="$2"
+            local sha
+            sha=$(git rev-parse "$ref^{commit}")
+            if git merge-base --is-ancestor "$sha" HEAD; then
+              echo "- **$label** (`$sha`): already integrated" >> "$GITHUB_STEP_SUMMARY"
+              return
+            fi
+            set +e
+            out=$(git merge-tree --write-tree --name-only HEAD "$sha" 2>&1)
+            rc=$?
+            set -e
+            if [ "$rc" -eq 0 ]; then
+              echo "- **$label** (`$sha`): clean dry merge (0 conflicts)" >> "$GITHUB_STEP_SUMMARY"
+            else
+              n=$(echo "$out" | grep -c '^CONFLICT' || true)
+              echo "- **$label** (`$sha`): **$n conflicts**" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+
+          echo "## Upstream Dry-Merge Check (Read-Only)" >> "$GITHUB_STEP_SUMMARY"
+          Z_TAG=$(git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags-wsjtz/ | grep -E '^tags-wsjtz/v2\.' | head -n 1 || true)
+          X_TAG=$(git for-each-ref --sort=-v:refname --format='%(refname:short)' refs/tags-wsjtx/ | head -n 1 || true)
+          [ -n "$Z_TAG" ] && check_ref "WSJT-Z ${Z_TAG#tags-wsjtz/}" "refs/$Z_TAG"
+          [ -n "$X_TAG" ] && check_ref "WSJT-X ${X_TAG#tags-wsjtx/}" "refs/$X_TAG"

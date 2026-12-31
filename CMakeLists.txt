@@ -66,8 +66,8 @@ set (wsjtx_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}.${PROJECT_
 # project information
 #
 ## // Z
-include (jtverse/cmake/jtverse.cmake) # JTverse hook
-set (PROJECT_BUNDLE_NAME "${OMNIJT_APP_NAME}")
+include (jtverse/cmake/jtverse.cmake) # JTVERSE-HOOK: cmakelists
+set (PROJECT_BUNDLE_NAME "${OMNIJT_APP_NAME}") # JTVERSE-HOOK: cmakelists
 set (PROJECT_VENDOR "SQ9FVE")
 set (PROJECT_CONTACT "SQ9FVE")
 set (PROJECT_COPYRIGHT "Copyright (C) 2001-2026 by SQ9FVE")
@@ -228,7 +228,7 @@ set (wsjt_qt_CXXSRCS
   SampleDownloader/RemoteFile.cpp
   DisplayManual.cpp
   MultiSettings.cpp
-  ${OMNIJT_QT_CXXSRCS} # JTverse hook
+  ${OMNIJT_QT_CXXSRCS} # JTVERSE-HOOK: cmakelists
   validators/MaidenheadLocatorValidator.cpp
   validators/CallsignValidator.cpp
   widgets/SplashScreen.cpp
@@ -301,7 +301,7 @@ set (wsjtx_CXXSRCS
   widgets/colorhighlighting.cpp
   WSPR/WsprTxScheduler.cpp
   widgets/mainwindow.cpp
-  ${OMNIJT_APP_CXXSRCS} # JTverse hook
+  ${OMNIJT_APP_CXXSRCS} # JTVERSE-HOOK: cmakelists
   Configuration.cpp
   main.cpp
   Network/wsprnet.cpp
@@ -332,12 +332,12 @@ if (WIN32)
     killbyname.cpp
     )
 
-  if (WSJT_ENABLE_OMNIRIG)
-    set (wsjt_qt_CXXSRCS
-      ${wsjt_qt_CXXSRCS}
-      Transceiver/OmniRigTransceiver.cpp
-      )
-  endif ()
+  if (WSJT_ENABLE_OMNIRIG) # JTVERSE-HOOK: cmakelists
+    set (wsjt_qt_CXXSRCS # JTVERSE-HOOK: cmakelists
+      ${wsjt_qt_CXXSRCS} # JTVERSE-HOOK: cmakelists
+      Transceiver/OmniRigTransceiver.cpp # JTVERSE-HOOK: cmakelists
+      ) # JTVERSE-HOOK: cmakelists
+  endif () # JTVERSE-HOOK: cmakelists
 endif (WIN32)
 
 set (wsjt_FSRCS
@@ -915,7 +915,7 @@ set_source_files_properties (lib/filbig.f90 PROPERTIES COMPILE_FLAGS "-Wno-alias
 set_property (SOURCE ${all_C_and_CXXSRCS} APPEND_STRING PROPERTY COMPILE_FLAGS " -include wsjtx_config.h")
 set_property (SOURCE ${all_C_and_CXXSRCS} APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/wsjtx_config.h)
 
-if (WIN32 AND WSJT_ENABLE_OMNIRIG)
+if (WIN32 AND WSJT_ENABLE_OMNIRIG) # JTVERSE-HOOK: cmakelists
   # generate the OmniRig COM interface source
   find_program (DUMPCPP dumpcpp)
   if (DUMPCPP-NOTFOUND)
@@ -1055,12 +1055,12 @@ set (CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 #
 set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wextra")
 
-option (WSJT_WERROR "Treat C++ compiler warnings as errors" OFF)
-if (WSJT_WERROR)
-  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti")
-else ()
-  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -fexceptions -frtti")
-endif ()
+option (WSJT_WERROR "Treat C++ compiler warnings as errors" OFF) # JTVERSE-HOOK: cmakelists
+if (WSJT_WERROR) # JTVERSE-HOOK: cmakelists
+  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror -Wall -Wextra -fexceptions -frtti") # JTVERSE-HOOK: cmakelists
+else () # JTVERSE-HOOK: cmakelists
+  set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra -fexceptions -frtti") # JTVERSE-HOOK: cmakelists
+endif () # JTVERSE-HOOK: cmakelists
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_CXX_COMPILER_VERSION VERSION_LESS 12)
   # Newer GCC's interprocedural analyzers raise object-size warnings on
   # Qt container iterators (e.g. std::copy from QByteArray) that are provably
@@ -1533,7 +1533,7 @@ qt5_add_resources (wsjtx_RESOURCES_RCC
   )
 
 # AX COM servers
-if (WIN32 AND WSJT_ENABLE_OMNIRIG)
+if (WIN32 AND WSJT_ENABLE_OMNIRIG) # JTVERSE-HOOK: cmakelists
   include (QtAxMacros)
   wrap_ax_server (GENAXSRCS ${AXSERVERSRCS})
 endif (WIN32)
@@ -1613,14 +1613,14 @@ else (${OPENMP_FOUND} OR APPLE)
   target_link_libraries (jt9 wsjt_fort wsjt_cxx fort_qt)
 endif (${OPENMP_FOUND} OR APPLE)
 
-option (WSJT_BUILD_MAP65 "Build MAP65 and QMAP EME applications" OFF)
-if (WSJT_BUILD_MAP65)
-  if (WIN32)
-    find_package (Portaudio REQUIRED)
-    add_subdirectory (map65)
-  endif ()
+option (WSJT_BUILD_MAP65 "Build MAP65 and QMAP EME applications" OFF) # JTVERSE-HOOK: cmakelists
+if (WSJT_BUILD_MAP65) # JTVERSE-HOOK: cmakelists
+  if (WIN32) # JTVERSE-HOOK: cmakelists
+    find_package (Portaudio REQUIRED) # JTVERSE-HOOK: cmakelists
+    add_subdirectory (map65) # JTVERSE-HOOK: cmakelists
+  endif () # JTVERSE-HOOK: cmakelists
   add_subdirectory (qmap)
-endif ()
+endif () # JTVERSE-HOOK: cmakelists
 
 # build the main application
 generate_version_info (wsjtx_VERSION_RESOURCES
@@ -1642,7 +1642,7 @@ if (WSJT_CREATE_WINMAIN)
 endif (WSJT_CREATE_WINMAIN)
 
 set_target_properties (wsjtx PROPERTIES
-  OUTPUT_NAME "${OMNIJT_APP_NAME}"
+  OUTPUT_NAME "${OMNIJT_APP_NAME}" # JTVERSE-HOOK: cmakelists
   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Darwin/Info.plist.in"
   MACOSX_BUNDLE_INFO_STRING "${PROJECT_DESCRIPTION}"
   MACOSX_BUNDLE_ICON_FILE "${WSJTX_ICON_FILE}"

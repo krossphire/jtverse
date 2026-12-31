@@ -64,23 +64,23 @@ foreach (_comp ${_components})
   endif (_comp STREQUAL "single")
 endforeach (_comp ${_components})
 
-# If using threads, link threaded libraries (on Windows, include if present as in MSYS2).
-if (_use_threads)
+# If using threads, link threaded libraries (on Windows, include if present as in MSYS2). # JTVERSE-HOOK: findfftw3
+if (_use_threads) # JTVERSE-HOOK: findfftw3
   set (_thread_libs)
   foreach (_lib ${_libraries})
-    if (WIN32)
-      string (TOUPPER ${_lib}_threads _TLIB)
-      find_library (${_TLIB}_LIBRARY NAMES ${_lib}_threads ${_lib}_threads-3
-        HINTS ${FFTW3_ROOT_DIR} PATH_SUFFIXES lib)
-      if (${_TLIB}_LIBRARY)
-        list (APPEND _thread_libs ${_lib}_threads)
-      endif ()
-    else ()
-      list (APPEND _thread_libs ${_lib}_threads)
-    endif ()
+    if (WIN32) # JTVERSE-HOOK: findfftw3
+      string (TOUPPER ${_lib}_threads _TLIB) # JTVERSE-HOOK: findfftw3
+      find_library (${_TLIB}_LIBRARY NAMES ${_lib}_threads ${_lib}_threads-3 # JTVERSE-HOOK: findfftw3
+        HINTS ${FFTW3_ROOT_DIR} PATH_SUFFIXES lib) # JTVERSE-HOOK: findfftw3
+      if (${_TLIB}_LIBRARY) # JTVERSE-HOOK: findfftw3
+        list (APPEND _thread_libs ${_lib}_threads) # JTVERSE-HOOK: findfftw3
+      endif () # JTVERSE-HOOK: findfftw3
+    else () # JTVERSE-HOOK: findfftw3
+      list (APPEND _thread_libs ${_lib}_threads) # JTVERSE-HOOK: findfftw3
+    endif () # JTVERSE-HOOK: findfftw3
   endforeach (_lib ${_libraries})
   set (_libraries ${_thread_libs} ${_libraries})
-endif (_use_threads)
+endif (_use_threads) # JTVERSE-HOOK: findfftw3
 
 # Keep a list of variable names that we need to pass on to
 # find_package_handle_standard_args().

@@ -14,7 +14,7 @@
 #include <QVector>
 #include <QColor>
 #include <QToolTip>
-#include "jtverse/hooks/PlotterOverlay.hpp" // JTverse hook
+#include "jtverse/hooks/PlotterOverlay.hpp" // JTVERSE-HOOK: plotter
 
 #define VERT_DIVS 7	//specify grid screen divisions
 #define HORZ_DIVS 20
@@ -61,8 +61,8 @@ public:
   void setFsample(int n);
   void setNsps(double trperiod, int nsps);
   void setTxFreq(int n);
-  void setTxMarkers(std::vector<omnijt::TxMarker> const& markers); // JTverse hook
-  std::vector<omnijt::TxMarker> const& txMarkers() const {return m_jtv.txMarkers;} // JTverse hook
+  void setTxMarkers(std::vector<omnijt::TxMarker> const& markers); // JTVERSE-HOOK: plotter
+  std::vector<omnijt::TxMarker> const& txMarkers() const {return m_jtv.txMarkers;} // JTVERSE-HOOK: plotter
   void setMode(QString mode);
   void setSubMode(int n);
   void SetPercent2DScreen(int percent);
@@ -112,7 +112,7 @@ protected:
   void mouseMoveEvent(QMouseEvent * event) override;
   void mouseReleaseEvent (QMouseEvent * event) override;
   void mouseDoubleClickEvent (QMouseEvent * event) override;
-  void changeEvent(QEvent *event) override; // JTverse hook
+  void changeEvent(QEvent *event) override; // JTVERSE-HOOK: plotter
 
 private:
 
@@ -201,7 +201,7 @@ private:
   qint32  m_rxFreq;
   qint32  m_rxFreq0=0;
   qint32  m_txFreq;
-  omnijt::PlotterOverlay m_jtv; // JTverse hook
+  omnijt::PlotterOverlay m_jtv; // JTVERSE-HOOK: plotter
   qint32  m_fMin;
   qint32  m_fMax;
   qint32  m_startFreq;

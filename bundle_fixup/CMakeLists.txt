@@ -1,14 +1,14 @@
-get_target_property (QtCore_location Qt5::Core LOCATION)
-get_filename_component (QtCore_location ${QtCore_location} PATH)
-if (WIN32 AND CMAKE_Fortran_COMPILER)
-  # Resolve the GCC runtime DLLs (libstdc++-6, libgcc_s_seh-1, libwinpthread-1, ...)
-  # from the compiler actually used for this build; the Qt binary kit directory
-  # (added next) carries its own stale copies of the same DLLs and the first
-  # directory holding a given DLL wins during fixup_bundle.
-  get_filename_component (gcc_runtime_bin_dir ${CMAKE_Fortran_COMPILER} DIRECTORY)
-  list (APPEND fixup_library_dirs ${gcc_runtime_bin_dir})
-endif ()
-list (APPEND fixup_library_dirs ${QtCore_location})
+get_target_property (QtCore_location Qt5::Core LOCATION) # JTVERSE-HOOK: cmakelists
+get_filename_component (QtCore_location ${QtCore_location} PATH) # JTVERSE-HOOK: cmakelists
+if (WIN32 AND CMAKE_Fortran_COMPILER) # JTVERSE-HOOK: cmakelists
+  # Resolve the GCC runtime DLLs (libstdc++-6, libgcc_s_seh-1, libwinpthread-1, ...) # JTVERSE-HOOK: cmakelists
+  # from the compiler actually used for this build; the Qt binary kit directory # JTVERSE-HOOK: cmakelists
+  # (added next) carries its own stale copies of the same DLLs and the first # JTVERSE-HOOK: cmakelists
+  # directory holding a given DLL wins during fixup_bundle. # JTVERSE-HOOK: cmakelists
+  get_filename_component (gcc_runtime_bin_dir ${CMAKE_Fortran_COMPILER} DIRECTORY) # JTVERSE-HOOK: cmakelists
+  list (APPEND fixup_library_dirs ${gcc_runtime_bin_dir}) # JTVERSE-HOOK: cmakelists
+endif () # JTVERSE-HOOK: cmakelists
+list (APPEND fixup_library_dirs ${QtCore_location}) # JTVERSE-HOOK: cmakelists
 
 if (APPLE OR WIN32)
   # install rules for including 3rd party libs such as Qt
@@ -24,7 +24,7 @@ if (APPLE OR WIN32)
     )
 
   # if a system Qt is used (e.g. installed in /usr/lib/), it will not be included in the installation
-  set (fixup_exe "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${OMNIJT_APP_NAME}${CMAKE_EXECUTABLE_SUFFIX}")
+  set (fixup_exe "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${OMNIJT_APP_NAME}${CMAKE_EXECUTABLE_SUFFIX}") # JTVERSE-HOOK: cmakelists
 
   #get_filename_component (hamlib_lib_dir ${Hamlib_LIBRARIES} PATH)
 
@@ -143,10 +143,10 @@ if (APPLE OR WIN32)
     get_filename_component (usb_lib_dir ${Usb_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${usb_lib_dir})
 
-    if (Portaudio_LIBRARY)
-      get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH)
-      list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin)
-    endif ()
+    if (Portaudio_LIBRARY) # JTVERSE-HOOK: cmakelists
+      get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH) # JTVERSE-HOOK: cmakelists
+      list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin) # JTVERSE-HOOK: cmakelists
+    endif () # JTVERSE-HOOK: cmakelists
 
     get_filename_component (fftw_lib_dir ${FFTW3F_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${fftw_lib_dir})

@@ -1,5 +1,5 @@
 #include "widegraph.h"
-#include "jtverse/src/DisplayRules.hpp"
+#include "jtverse/src/DisplayRules.hpp" // JTVERSE-HOOK: widegraph
 
 #include <algorithm>
 #include <QApplication>
@@ -48,12 +48,12 @@ WideGraph::WideGraph(QSettings * settings, QWidget *parent) :
   {
     //Restore user's settings
     SettingsGroup g {m_settings, "WideGraph"};
-    {
-      QByteArray const g = m_settings->value ("geometry", saveGeometry ()).toByteArray ();
-      if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()),
-                                     static_cast<std::size_t> (g.size ())))
-        restoreGeometry (g);
-    }
+    { // JTVERSE-HOOK: widegraph
+      QByteArray const g = m_settings->value ("geometry", saveGeometry ()).toByteArray (); // JTVERSE-HOOK: widegraph
+      if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()), // JTVERSE-HOOK: widegraph
+                                     static_cast<std::size_t> (g.size ()))) // JTVERSE-HOOK: widegraph
+        restoreGeometry (g); // JTVERSE-HOOK: widegraph
+    } // JTVERSE-HOOK: widegraph
     ui->widePlot->setPlotZero(m_settings->value("PlotZero", 0).toInt());
     ui->widePlot->setPlotGain(m_settings->value("PlotGain", 0).toInt());
     ui->widePlot->setPlot2dGain(m_settings->value("Plot2dGain", 0).toInt());
@@ -311,10 +311,10 @@ void WideGraph::setTxFreq(int n)                                   //setTxFreq
   ui->widePlot->setTxFreq(n);
 }
 
-void WideGraph::setTxMarkers(std::vector<omnijt::TxMarker> const& markers)
-{
-  ui->widePlot->setTxMarkers(markers);
-}
+void WideGraph::setTxMarkers(std::vector<omnijt::TxMarker> const& markers) // JTVERSE-HOOK: widegraph
+{ // JTVERSE-HOOK: widegraph
+  ui->widePlot->setTxMarkers(markers); // JTVERSE-HOOK: widegraph
+} // JTVERSE-HOOK: widegraph
 
 void WideGraph::setMode(QString mode)                              //setMode
 {

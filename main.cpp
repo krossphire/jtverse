@@ -46,7 +46,7 @@
 //#include "TraceFile.hpp"
 #include "WSJTXLogging.hpp"
 #include "MultiSettings.hpp"
-#include "jtverse/src/SettingsImport.hpp"
+#include "jtverse/src/SettingsImport.hpp" // JTVERSE-HOOK: main
 #include "widgets/mainwindow.h"
 #include "commons.h"
 #include "lib/init_random_seed.h"
@@ -146,7 +146,7 @@ int main(int argc, char *argv[])
       std::locale::global (std::locale::classic ());
 
       // Override programs executable basename as application name.
-      a.setApplicationName (QStringLiteral (OMNIJT_APP_NAME));
+      a.setApplicationName (QStringLiteral (OMNIJT_APP_NAME)); // JTVERSE-HOOK: main
       a.setApplicationVersion (version ());
 
       QCommandLineParser parser;
@@ -224,7 +224,7 @@ int main(int argc, char *argv[])
       // now we have the application name we can open the logging and settings
       WSJTXLogging lg;
       LOG_INFO (program_title (revision ()) << " - Program startup");
-      omnijt::maybeImportOnFirstLaunch ();
+      omnijt::maybeImportOnFirstLaunch (); // JTVERSE-HOOK: main
       MultiSettings multi_settings {parser.value (cfg_option)};
 
       // find the temporary files path

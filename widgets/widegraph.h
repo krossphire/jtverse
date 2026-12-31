@@ -8,7 +8,7 @@
 #include <QHash>
 #include <QVariant>
 #include "WFPalette.hpp"
-#include "jtverse/src/TxWaveformHandoff.hpp"
+#include "jtverse/src/TxWaveformHandoff.hpp" // JTVERSE-HOOK: widegraph
 
 #define MAX_SCREENSIZE 2048
 
@@ -38,7 +38,7 @@ public:
   void   setFsample(int n);
   void   setPeriod(double trperiod, int nsps);
   void   setTxFreq(int n);
-  void   setTxMarkers(std::vector<omnijt::TxMarker> const& markers);
+  void   setTxMarkers(std::vector<omnijt::TxMarker> const& markers); // JTVERSE-HOOK: widegraph
   void   setMode(QString mode);
   void   setSubMode(int n);
   bool   flatten();

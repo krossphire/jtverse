@@ -101,7 +101,7 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
         }
     }
 
-  m_jtv.onStart (m_tuning, m_toneSpacing, m_frameRate, m_ic); // JTverse hook
+  m_jtv.onStart (m_tuning, m_toneSpacing, m_frameRate, m_ic); // JTVERSE-HOOK: modulator
   initialize (QIODevice::ReadOnly, channel);
   Q_EMIT stateChanged ((m_state = (synchronize && m_silentFrames) ?
                         Synchronizing : Active));
@@ -121,7 +121,7 @@ void Modulator::start (QString mode, unsigned symbolsLength, double framesPerSym
 
 void Modulator::tune (bool newState)
 {
-  if (m_jtv.onTune (newState, m_state != Idle, m_frameRate)) return; // JTverse hook
+  if (m_jtv.onTune (newState, m_state != Idle, m_frameRate)) return; // JTVERSE-HOOK: modulator
   m_tuning = newState;
   if (!m_tuning) stop (true);
 }
@@ -149,7 +149,7 @@ void Modulator::close ()
     {
       Q_EMIT stateChanged ((m_state = Idle));
     }
-  m_jtv.onClose (); // JTverse hook
+  m_jtv.onClose (); // JTVERSE-HOOK: modulator
   AudioDevice::close ();
 }
 
@@ -270,7 +270,7 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
         // fade out parameters (no fade out for tuning)
         unsigned int i0,i1;
         if(m_tuning) {
-          i1 = i0 = (m_bFastMode ? 999999 : 9999) * m_nsps;
+          i1 = i0 = (m_bFastMode ? 999999 : 9999) * m_nsps; // JTVERSE-HOOK: modulator-tune-twotone-guard (twoToneActive handled in sample loop below)
         } else {
           i0=(m_symbolsLength - 0.017) * 4.0 * m_nsps;
           i1= m_symbolsLength * 4.0 * m_nsps;
@@ -323,14 +323,14 @@ qint64 Modulator::readData (char * data, qint64 maxSize)
           sample=qRound(m_amp*qSin(m_phi));
 
 //Here's where we transmit from a precomputed wave[] array:
-          if(m_tuning and m_jtv.twoToneActive ()) { // JTverse hook
-            sample=m_jtv.nextTwoToneSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])), m_amp, m_tuning);
-          } else if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) {
+          if(m_tuning and m_jtv.twoToneActive ()) { // JTVERSE-HOOK: modulator
+            sample=m_jtv.nextTwoToneSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])), m_amp, m_tuning); // JTVERSE-HOOK: modulator
+          } else if(!m_tuning and (m_toneSpacing < 0) and (itone[0]<100)) { // JTVERSE-HOOK: modulator
             m_amp=32767.0;
-            if (m_jtv.isMultiStreamSentinel (m_toneSpacing)) // JTverse hook
-              sample=m_jtv.nextMultiStreamSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0])));
-            else
-              sample=qRound(m_amp*foxcom_.wave[m_ic]);
+            if (m_jtv.isMultiStreamSentinel (m_toneSpacing)) // JTVERSE-HOOK: modulator
+              sample=m_jtv.nextMultiStreamSample (m_ic, foxcom_.wave, static_cast<int64_t> (sizeof (foxcom_.wave) / sizeof (foxcom_.wave[0]))); // JTVERSE-HOOK: modulator
+            else // JTVERSE-HOOK: modulator
+              sample=qRound(m_amp*foxcom_.wave[m_ic]); // JTVERSE-HOOK: modulator
           }
 /*
           if((m_ic<1000 or (4*m_symbolsLength*m_nsps - m_ic) < 1000) and (m_ic%10)==0) {

@@ -98,7 +98,7 @@
 #include "SampleDownloader.hpp"
 #include "Audio/BWFFile.hpp"
 #include "MultiSettings.hpp"
-#include "jtverse/hooks/MainWindowBridge.hpp" // JTverse hook
+#include "jtverse/hooks/MainWindowBridge.hpp" // JTVERSE-HOOK: mainwindow
 #include "validators/MaidenheadLocatorValidator.hpp"
 #include "validators/CallsignValidator.hpp"
 #include "EqualizationToolsDialog.hpp"
@@ -327,8 +327,8 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   m_multi_settings {multi_settings},
   m_configurations_button {0},
   m_settings {multi_settings->settings ()},
-  ui(new Ui::MainWindow {}), // JTverse hook (zero-init)
-  m_jtv {new omnijt::MainWindowBridge (this)}, // JTverse hook
+  ui(new Ui::MainWindow {}), // JTVERSE-HOOK: mainwindow (zero-init)
+  m_jtv {new omnijt::MainWindowBridge (this)}, // JTVERSE-HOOK: mainwindow
   m_config {&m_network_manager, temp_directory, m_settings, &m_logBook, this},
   m_logBook {&m_config},
   m_WSPR_band_hopping {m_settings, &m_config, this},
@@ -594,7 +594,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   mem_qmap.lock();
   memset(ipc_qmap,0,memSize);         //Zero all of QMAP shared memory
   mem_qmap.unlock();
-  m_jtv->onAfterSetupUi (); // JTverse hook
+  m_jtv->onAfterSetupUi (); // JTVERSE-HOOK: mainwindow
 
   // Closedown.
   connect (ui->actionExit, &QAction::triggered, this, &QMainWindow::close);
@@ -915,7 +915,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
       if (m_pskReporterView) m_pskReporterView->setFont(font);
     });
 
-  m_jtv->onConstructed (); // JTverse hook
+  m_jtv->onConstructed (); // JTVERSE-HOOK: mainwindow
 
 
   connect(&proc_jt9, &QProcess::readyReadStandardOutput, this, &MainWindow::readFromStdout);
@@ -1537,7 +1537,7 @@ void MainWindow::on_the_minute ()
 //--------------------------------------------------- MainWindow destructor
 MainWindow::~MainWindow()
 {
-  m_jtv->onDestructing (); // JTverse hook
+  m_jtv->onDestructing (); // JTVERSE-HOOK: mainwindow
   if(m_astroWidget) m_astroWidget.reset ();
   auto fname {QDir::toNativeSeparators(m_config.writeable_data_dir ().absoluteFilePath ("wsjtx_wisdom.dat"))};
   fftwf_export_wisdom_to_filename (fname.toLocal8Bit ());
@@ -1647,7 +1647,7 @@ void MainWindow::writeSettings()
 // m_settings->setValue("ShMsgs",m_bShMsgs);
   m_settings->setValue("SWL",ui->cbSWL->isChecked());
   m_settings->setValue ("DialFreq", QVariant::fromValue(m_lastMonitoredFrequency));
-  m_settings->setValue("OutAttenuation", m_jtv->persistableOutAttenuation (ui->outAttenuation->value ())); // JTverse hook
+  m_settings->setValue("OutAttenuation", m_jtv->persistableOutAttenuation (ui->outAttenuation->value ())); // JTVERSE-HOOK: mainwindow
   m_settings->setValue("NoSuffix",m_noSuffix);
   m_settings->setValue("GUItab",ui->tabWidget->currentIndex());
   m_settings->setValue("OutBufSize",outBufSize);
@@ -1766,7 +1766,7 @@ void MainWindow::writeSettings()
   m_settings->setValue ("infoMessageShown12-2024", m_infoMessageShown);
 
   m_settings->setValue( "tx1State",  ui->tx1->isEnabled());
-  m_jtv->writeSettings (); // JTverse hook
+  m_jtv->writeSettings (); // JTVERSE-HOOK: mainwindow
   m_settings->endGroup();
 }
 
@@ -1776,11 +1776,11 @@ void MainWindow::readSettings()
   ui->cbAutoSeq->setVisible(false);
   ui->respondComboBox->setVisible(false);
   m_settings->beginGroup("MainWindow");
-  QByteArray const fallbackGeom = saveGeometry (); // JTverse hook
+  QByteArray const fallbackGeom = saveGeometry (); // JTVERSE-HOOK: mainwindow
   std::array<QByteArray, 3> the_geometries;
-  the_geometries[0] = m_jtv->validateGeometry (m_settings->value ("geometry", fallbackGeom).toByteArray (), fallbackGeom);
-  the_geometries[1] = m_jtv->validateGeometry (m_settings->value ("SWLModeGeometry", fallbackGeom).toByteArray (), fallbackGeom);
-  the_geometries[2] = m_jtv->validateGeometry (m_settings->value ("geometryNoControls", fallbackGeom).toByteArray (), fallbackGeom);
+  the_geometries[0] = m_jtv->validateGeometry (m_settings->value ("geometry", fallbackGeom).toByteArray (), fallbackGeom); // JTVERSE-HOOK: mainwindow
+  the_geometries[1] = m_jtv->validateGeometry (m_settings->value ("SWLModeGeometry", fallbackGeom).toByteArray (), fallbackGeom); // JTVERSE-HOOK: mainwindow
+  the_geometries[2] = m_jtv->validateGeometry (m_settings->value ("geometryNoControls", fallbackGeom).toByteArray (), fallbackGeom); // JTVERSE-HOOK: mainwindow
   auto SWL_mode = m_settings->value ("SWLView", false).toBool ();
   auto show_menus = m_settings->value ("ShowMenus", true).toBool ();
   ui->actionSWL_Mode->setChecked (SWL_mode);
@@ -1788,7 +1788,7 @@ void MainWindow::readSettings()
   auto current_view_mode = SWL_mode ? 1 : show_menus ? 0 : 2;
   change_layout (current_view_mode);
   geometries (current_view_mode, the_geometries);
-  { QByteArray const savedState = m_settings->value ("state", saveState ()).toByteArray (); if (m_jtv->isValidState (savedState)) restoreState (savedState); } // JTverse hook
+  { QByteArray const savedState = m_settings->value ("state", saveState ()).toByteArray (); if (m_jtv->isValidState (savedState)) restoreState (savedState); } // JTVERSE-HOOK: mainwindow
   ui->dxCallEntry->setText (m_settings->value ("DXcall", QString {}).toString ());
   ui->dxGridEntry->setText (m_settings->value ("DXgrid", QString {}).toString ());
   m_path = m_settings->value("MRUdir", m_config.save_directory ().absolutePath ()).toString ();
@@ -2012,7 +2012,7 @@ void MainWindow::readSettings()
   m_infoMessageShown = m_settings->value("infoMessageShown12-2024", false).toBool();
   ui->cb_ignoreCQTarget->setCurrentIndex(m_settings->value("ignoreCQTargetIndex", 0).toInt());
   ui->tx1->setEnabled(m_settings->value("tx1State", true).toBool());
-  m_jtv->readSettings (); // JTverse hook
+  m_jtv->readSettings (); // JTVERSE-HOOK: mainwindow
   m_unfilteredViewGeometry = m_settings->value("rawViewGeometry").toByteArray();
   m_pskReporterViewGeometry = m_settings->value("pskViewGeometry").toByteArray();
   auto showRawView =m_settings->value("rawViewDisplayed", false).toBool();
@@ -2095,7 +2095,7 @@ void MainWindow::readSettings()
   ui->actionEnable_AP_JT65->setChecked (m_settings->value ("JT65AP", false).toBool());
   ui->actionAuto_Clear_Avg->setChecked (m_settings->value ("AutoClearAvg", false).toBool());
   auto const splitter_state = m_settings->value("SplitterState").toByteArray();
-  if (splitter_state.isEmpty() || !m_jtv->isValidSplitter (splitter_state) || !ui->decodes_splitter->restoreState(splitter_state)) { // JTverse hook
+  if (splitter_state.isEmpty() || !m_jtv->isValidSplitter (splitter_state) || !ui->decodes_splitter->restoreState(splitter_state)) { // JTVERSE-HOOK: mainwindow
     // Note: width() may not reflect final layout if called during initialization,
     // but setChildrenCollapsible(false) mitigates the worst case.
     auto const half_width = qMax(1, ui->decodes_splitter->width() / 2);
@@ -2971,7 +2971,7 @@ void MainWindow::on_actionFT8WidebandDXCallSearch_toggled(bool checked) { m_FT8W
 
 void MainWindow::on_autoButton_clicked (bool checked)
 {
-  if (m_jtv->blockRxOnlyAutoButton ()) return; // JTverse hook
+  if (m_jtv->blockRxOnlyAutoButton ()) return; // JTVERSE-HOOK: mainwindow
   // Z
   if (checked) tx_watchdog(false);
   stopWRTimer.stop();             // stop a running Tx3 timer
@@ -3470,11 +3470,11 @@ void MainWindow::statusChanged()
 
 bool MainWindow::eventFilter (QObject * object, QEvent * event)
 {
-  if (m_jtv->onEventFilter (object, event)) return true; // JTverse hook
+  if (m_jtv->onEventFilter (object, event)) return true; // JTVERSE-HOOK: mainwindow
   if (object == &mode_switch_status_label && event->type () == QEvent::MouseButtonPress)
     {
       auto * mouse_event = static_cast<QMouseEvent *> (event);
-      if (mouse_event->button () == Qt::LeftButton && ui && ui->cb_autoModeSwitch && ui->cb_autoModeSwitch->isChecked ())
+      if (mouse_event->button () == Qt::LeftButton && ui && ui->cb_autoModeSwitch && ui->cb_autoModeSwitch->isChecked ()) // JTVERSE-HOOK: mainwindow
         {
           ui->cb_autoModeSwitch->setChecked (false);
         }
@@ -3486,13 +3486,13 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
     case QEvent::KeyPress:
       // fall through
     case QEvent::MouseButtonPress:
-      if (ui && ui->cbAutoCall && object == ui->cbAutoCall)
+      if (ui && ui->cbAutoCall && object == ui->cbAutoCall) // JTVERSE-HOOK: mainwindow
         {
           auto const* mouse = static_cast<QMouseEvent const *> (event);
           if (mouse->button () == Qt::RightButton)
             {
               bool const enable_pileup_mode = !m_config.pileupMode ();
-              if (enable_pileup_mode && ui->cb_filtering && !ui->cb_filtering->isChecked())
+              if (enable_pileup_mode && ui->cb_filtering && !ui->cb_filtering->isChecked()) // JTVERSE-HOOK: mainwindow
                 {
                   ui->cb_filtering->setChecked(true);
                 }
@@ -3501,13 +3501,13 @@ bool MainWindow::eventFilter (QObject * object, QEvent * event)
             }
         }
       // Z
-      if (ui && ui->EraseButton && object == ui->EraseButton) {
+      if (ui && ui->EraseButton && object == ui->EraseButton) { // JTVERSE-HOOK: mainwindow
         auto const *mouseEvent = static_cast<QMouseEvent const *> (event);
         if (mouseEvent->button() == Qt::RightButton) {
           clearDX();
-          if (ui->tx5) ui->tx5->clearEditText();  // match triple-click behavior
-          if (ui->cbAutoCall && ui->cbAutoCall->isChecked()) {
-            if (ui->stopTxButton) ui->stopTxButton->click (); // halt any transmission
+          if (ui->tx5) ui->tx5->clearEditText();  // match triple-click behavior // JTVERSE-HOOK: mainwindow
+          if (ui->cbAutoCall && ui->cbAutoCall->isChecked()) { // JTVERSE-HOOK: mainwindow
+            if (ui->stopTxButton) ui->stopTxButton->click (); // halt any transmission // JTVERSE-HOOK: mainwindow
             if (m_zdebug) log("Tx stopped by right-click on Erase button");
           }
           return true; // eat the event
@@ -3893,10 +3893,10 @@ void MainWindow::subProcessError (QProcess * process, QProcess::ProcessError)
 
 void MainWindow::closeEvent(QCloseEvent * e)
 {
-  bool const skipSettings = m_jtv->onCloseEvent (); // JTverse hook
+  bool const skipSettings = m_jtv->onCloseEvent (); // JTVERSE-HOOK: mainwindow
   m_valid = false;              // suppresses subprocess errors
   m_config.transceiver_offline ();
-  if (!skipSettings) writeSettings (); // JTverse hook
+  if (!skipSettings) writeSettings (); // JTVERSE-HOOK: mainwindow
   if(m_astroWidget) m_astroWidget.reset ();
   m_guiTimer.stop ();
   m_prefixes.reset ();
@@ -4693,7 +4693,7 @@ void MainWindow::msgAvgDecode2()
 void MainWindow::decode()                                       //decode()
 {
   if(m_decoderBusy) return;                          //Don't start decoder if it's already busy.
-  m_jtv->onDecodeStart (); // JTverse hook
+  m_jtv->onDecodeStart (); // JTVERSE-HOOK: mainwindow
   m_fetched=0;
   // NOTE: earlyDecodes is intentionally NOT cleared here. decode() is called
   // twice per cycle in MTD (at m_earlyDecode and again at m_hsymStop); clearing
@@ -5006,7 +5006,7 @@ void MainWindow::to_jt9(qint32 n, qint32 istart, qint32 idone)
 
 void MainWindow::decodeDone ()
 {
-  m_jtv->onDecodeDone (); // JTverse hook
+  m_jtv->onDecodeDone (); // JTVERSE-HOOK: mainwindow
   if(m_mode=="Q65") m_wideGraph->drawRed(0,0);
   if ("FST4W" == m_mode)
     {
@@ -5703,7 +5703,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
       // Z
       auto isFiltered = callsignFiltered(decodedtext0);
       addSlot(decodedtext.frequencyOffset());
-      m_jtv->onDecodedText (decodedtext0); // JTverse hook
+      m_jtv->onDecodedText (decodedtext0); // JTVERSE-HOOK: mainwindow
 
       auto for_us  = decodedtext.string().contains(" " + my_call + " ") or
               decodedtext.string().contains(" "+m_baseCall) or
@@ -5766,7 +5766,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         }
 
         if (m_bandActivityRawView) {
-      if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->insertText(rawViewLine); // JTverse hook
+      if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->insertText(rawViewLine); // JTVERSE-HOOK: mainwindow
         }
 
 
@@ -5874,7 +5874,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                   QString stripped = line_read;
                   stripped.replace(kReAP, "");
                   DecodedText decodedtextNoAP {stripped};
-                  if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->displayDecodedText(decodedtextNoAP,m_baseCall,m_mode,dxcc, // JTverse hook
+                  if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->displayDecodedText(decodedtextNoAP,m_baseCall,m_mode,dxcc, // JTVERSE-HOOK: mainwindow
                                                              m_logBook,m_currentBand,m_config.ppfx(),
                                                              ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
                                                              haveFSpread, fSpread, bDisplayPoints, m_points, ui->cbCQonlyIncl73->isChecked(), m_config.colourAll(), distance, state, isFiltered);
@@ -5882,7 +5882,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                       ui->decodedTextBrowser->highlight_callsign_line(decodedtextNoAP.transmittingCall(), QColor{}, QColor{}, false, true);
                   }
               } else {
-                  if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->displayDecodedText(decodedtext1,m_baseCall,m_mode,dxcc, // JTverse hook
+                  if (!m_jtv->skipLeftDisplay ()) ui->decodedTextBrowser->displayDecodedText(decodedtext1,m_baseCall,m_mode,dxcc, // JTVERSE-HOOK: mainwindow
                                                              m_logBook,m_currentBand,m_config.ppfx(),
                                                              ui->cbCQonly->isVisible() && ui->cbCQonly->isChecked(),
                                                              haveFSpread, fSpread, bDisplayPoints, m_points, ui->cbCQonlyIncl73->isChecked(), m_config.colourAll(), distance, state, isFiltered);
@@ -5930,7 +5930,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                                                          true); // highlight dxGridEntry
             }
 
-            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress && !m_jtv->jtverseSingleAuto ()) { // JTverse hook
+            if (m_bBestSPArmed && (m_mode=="FT4" or m_mode=="FT2") && CALLING == m_QSOProgress && !m_jtv->jtverseSingleAuto ()) { // JTVERSE-HOOK: mainwindow
               QString messagePriority = ui->decodedTextBrowser->CQPriority();
               if (messagePriority != "") {
                 if (messagePriority == "New Call on Band"
@@ -5987,7 +5987,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                               .arg(for_us).arg(m_bCallingCQ).arg(m_bAutoReply).arg(bProcessMsgNormally).arg(decodedtext.string()));
 
             // Z
-            if(!m_jtv->jtverseSingleAuto () && bProcessMsgNormally && !isFiltered) { // JTverse hook
+            if(!m_jtv->jtverseSingleAuto () && bProcessMsgNormally && !isFiltered) { // JTVERSE-HOOK: mainwindow
               m_bDoubleClicked=true;
               m_bAutoReply = true;
               processMessage (decodedtext);
@@ -5996,7 +5996,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                     .arg(isFiltered).arg(parts[5]).arg(parts.size() > 6 ? parts[6] : QString()).arg(m_baseCall));
             }
 
-            if(!m_jtv->jtverseSingleAuto () and !bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") { // JTverse hook
+            if(!m_jtv->jtverseSingleAuto () and !bProcessMsgNormally and m_ActiveStationsWidget and ui->respondComboBox->currentText()=="CQ: Max Dist") { // JTVERSE-HOOK: mainwindow
               QString deCall;
               QString deGrid;
               decodedtext.deCallAndGrid(/*out*/deCall,deGrid);
@@ -6061,7 +6061,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         // This msg is within 10 hertz of our tuned frequency, or a JT4 or JT65 avg,
         // or contains MyCall
         if(!m_bBestSPArmed or (m_mode!="FT4" and m_mode!="FT2")) {
-          if (!m_jtv->skipRightDisplay ()) ui->decodedTextBrowser2->displayDecodedText (decodedtext0, my_call, m_mode, dxcc, // JTverse hook
+          if (!m_jtv->skipRightDisplay ()) ui->decodedTextBrowser2->displayDecodedText (decodedtext0, my_call, m_mode, dxcc, // JTVERSE-HOOK: mainwindow
                 m_logBook, m_currentBand, m_config.ppfx (), false, false, 0.0, bDisplayPoints, m_points, false, false, "", "", isFiltered);
           
           // Plot on DXStationMap if calling ME
@@ -6143,7 +6143,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
            or m_mode=="JT4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="FST4") {
           auto_sequence (decodedtext, 25, 50);
         }
-        m_jtv->onPostDecodeCollect (decodedtext, isFiltered); // JTverse hook
+        m_jtv->onPostDecodeCollect (decodedtext, isFiltered); // JTVERSE-HOOK: mainwindow
 
 // find and extract any report for myCall, but save in m_rptRcvd only if it's from DXcall
         QString rpt;
@@ -6206,7 +6206,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
 //
 void MainWindow::auto_sequence (DecodedText const& message, unsigned start_tolerance, unsigned stop_tolerance)
 {
-  if (m_jtv->jtverseMultiOwns ()) return; // JTverse hook
+  if (m_jtv->jtverseMultiOwns ()) return; // JTVERSE-HOOK: mainwindow
   auto const& message_words = message.messageWords ();
   if (m_zdebug) {
     log(QString("auto_sequence: msg=%1 isStd=%2 m_auto=%3 cbAutoSeq=%4 cbAutoCQ=%5 cbAutoCall=%6 autoButton=%7 m_bCallingCQ=%8 m_bAutoReply=%9 m_QSOProgress=%10 m_transmitting=%11 lastCall=%12")
@@ -6412,7 +6412,7 @@ void MainWindow::auto_sequence (DecodedText const& message, unsigned start_toler
                             .arg(m_transmitting)
                             .arg(m_ntx));
           if (!m_transmitting || hiscall == m_hisCall || m_ntx == 6) {
-            if (m_jtv->allowStockAutoSequenceResponse (composite_rr73_for_me, hiscall, message_words)) processMessage (message); // JTverse hook
+            if (m_jtv->allowStockAutoSequenceResponse (composite_rr73_for_me, hiscall, message_words)) processMessage (message); // JTVERSE-HOOK: mainwindow
           }
 
       }
@@ -6446,10 +6446,10 @@ void MainWindow::auto_sequence (DecodedText const& message, unsigned start_toler
         if (m_zdebug) log(": m_hiscall: " + m_hisCall);
         if (m_zdebug) log(": m_lastcall: " + m_lastCall);
 
-        if (!m_jtv->jtverseSingleAuto ()) { // JTverse hook
-          processMessage (message);
-          if (!ui->dxCallEntry->text().isEmpty()) auto_tx_mode(true);
-        }
+        if (!m_jtv->jtverseSingleAuto ()) { // JTVERSE-HOOK: mainwindow
+          processMessage (message); // JTVERSE-HOOK: mainwindow
+          if (!ui->dxCallEntry->text().isEmpty()) auto_tx_mode(true); // JTVERSE-HOOK: mainwindow
+        } // JTVERSE-HOOK: mainwindow
     } else {
         if (m_zdebug) log("Not processing");
         if (m_zdebug) log(": addressed_to_me: " + QString::number(addressed_to_me));
@@ -6756,7 +6756,7 @@ void MainWindow::guiUpdate()
     if(m_ntx == 4) txMsg=ui->tx4->text();
     if(m_ntx == 5) txMsg=ui->tx5->currentText();
     if(m_ntx == 6) txMsg=ui->tx6->text();
-    int msgLength = m_jtv->adjustTxMsgLength (txMsg.trimmed().length()); // JTverse hook
+    int msgLength = m_jtv->adjustTxMsgLength (txMsg.trimmed().length()); // JTVERSE-HOOK: mainwindow
     if(msgLength==0 and !m_tune) on_stopTxButton_clicked();
 
     if(g_iptt==0 and ((m_bTxTime and (fTR < 0.75) and (msgLength>0)) or m_tune)) {
@@ -6808,12 +6808,12 @@ void MainWindow::guiUpdate()
 #endif
       }
 
-      if (m_jtv->onPrePtt ()) { // JTverse hook
-        setXIT (ui->TxFreqSpinBox->value ());
-        m_jtv->onPttAsserted (); // JTverse hook
-        m_config.transceiver_ptt (true); //Assert the PTT
-        m_tx_when_ready = true;
-      }
+      if (m_jtv->onPrePtt ()) { // JTVERSE-HOOK: mainwindow
+        setXIT (ui->TxFreqSpinBox->value ()); // JTVERSE-HOOK: mainwindow
+        m_jtv->onPttAsserted (); // JTVERSE-HOOK: mainwindow
+        m_config.transceiver_ptt (true); //Assert the PTT // JTVERSE-HOOK: mainwindow
+        m_tx_when_ready = true; // JTVERSE-HOOK: mainwindow
+      } // JTVERSE-HOOK: mainwindow
     }
 //    if(!m_bTxTime and !m_tune and (m_mode!="FT4" and m_mode!="FT2")) m_btxok=false;       //Time to stop transmitting
     if(!m_bTxTime and !m_tune) m_btxok=false;       //Time to stop transmitting
@@ -6899,7 +6899,7 @@ void MainWindow::guiUpdate()
         }
 
         if(m_mode=="FT8") {
-          if(m_jtv->shouldUseMultiSentinel ()) { itone[0] = 0; } else // JTverse hook
+          if(m_jtv->shouldUseMultiSentinel ()) { itone[0] = 0; } else // JTVERSE-HOOK: mainwindow
           if(SpecOp::FOX==m_specOp and ui->tabWidget->currentIndex()==1) {
             foxTxSequencer();
           } else {
@@ -6939,7 +6939,7 @@ void MainWindow::guiUpdate()
             }
           }
         }
-        if(m_jtv->shouldUseMultiSentinel (true)) { itone[0] = 0; } else // JTverse hook
+        if(m_jtv->shouldUseMultiSentinel (true)) { itone[0] = 0; } else // JTVERSE-HOOK: mainwindow
         if(m_mode=="FT4" or m_mode=="FT2") {
           int ichk=0;
           char ft4msgbits[77];
@@ -7029,7 +7029,7 @@ void MainWindow::guiUpdate()
 
     {
       auto temp = m_currentMessage;
-      m_jtv->overrideMsgSentIfMulti (msgsent, sizeof (msgsent)); // JTverse hook
+      m_jtv->overrideMsgSentIfMulti (msgsent, sizeof (msgsent)); // JTVERSE-HOOK: mainwindow
       m_currentMessage = QString::fromLatin1(msgsent);
       if (m_currentMessage != temp) // check if tx message changed
       {
@@ -7045,9 +7045,9 @@ void MainWindow::guiUpdate()
       m_currentMessageType = -1;
     }
     if(m_restart) {
-      bool const multiEcho = m_jtv->emitMultiTxEcho (true); // JTverse hook
-      if (!multiEcho) write_all("Tx",m_currentMessage);
-      if (!multiEcho && m_config.TX_messages () and m_mode!="Echo") {
+      bool const multiEcho = m_jtv->emitMultiTxEcho (true); // JTVERSE-HOOK: mainwindow
+      if (!multiEcho) write_all("Tx",m_currentMessage); // JTVERSE-HOOK: mainwindow
+      if (!multiEcho && m_config.TX_messages () and m_mode!="Echo") { // JTVERSE-HOOK: mainwindow
         ui->decodedTextBrowser2->displayTransmittedText(m_currentMessage.trimmed(),m_mode,
                      ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,sfox);
         // Z
@@ -7075,7 +7075,7 @@ void MainWindow::guiUpdate()
         icw[0] = m_ncw;
       }
       // Z
-      if(!m_jtv->multiOwnsThisPeriod () && (m_config.prompt_to_log() or m_config.autoLog()
+      if(!m_jtv->multiOwnsThisPeriod () && (m_config.prompt_to_log() or m_config.autoLog() // JTVERSE-HOOK: mainwindow
           or ui->cbAutoCQ->isChecked() or ui->cbAutoCall->isChecked())
           && !m_tune
           && (CALLING != m_QSOProgress || m_sentFirst73))
@@ -7091,7 +7091,7 @@ void MainWindow::guiUpdate()
 
     bool b=("FT8"==m_mode or "FT4"==m_mode or "FT2"==m_mode or "Q65"==m_mode)
         && ui->cbAutoSeq->isEnabled () && ui->cbAutoSeq->isChecked ();
-    if(is_73 and (m_config.disable_TX_on_73() or b) && !m_jtv->multiOwnsThisPeriod ()) { // JTverse hook
+    if(is_73 and (m_config.disable_TX_on_73() or b) && !m_jtv->multiOwnsThisPeriod ()) { // JTVERSE-HOOK: mainwindow
       m_nextCall="";  //### Temporary: disable use of "TU;" messages;
       if(m_nextCall!="") {
         useNextCall();
@@ -7163,9 +7163,9 @@ void MainWindow::guiUpdate()
 
     if (m_mode != "FST4W" && m_mode != "WSPR" && m_mode!="Echo")
       {
-        bool const multiEcho = m_jtv->emitMultiTxEcho (false); // JTverse hook
-        if(!multiEcho && !m_tune) write_all("Tx",m_currentMessage);
-        if (!multiEcho && m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp)
+        bool const multiEcho = m_jtv->emitMultiTxEcho (false); // JTVERSE-HOOK: mainwindow
+        if(!multiEcho && !m_tune) write_all("Tx",m_currentMessage); // JTVERSE-HOOK: mainwindow
+        if (!multiEcho && m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp) // JTVERSE-HOOK: mainwindow
           {
             ui->decodedTextBrowser2->displayTransmittedText(current_message.trimmed(),
                   m_mode,ui->TxFreqSpinBox->value(),m_bFastMode,m_TRperiod,sfox);
@@ -7173,7 +7173,7 @@ void MainWindow::guiUpdate()
           }
       }
 
-    m_jtv->onSingleTxStarted (); // JTverse hook
+    m_jtv->onSingleTxStarted (); // JTVERSE-HOOK: mainwindow
     switch (m_ntx)
     {
       case 1: m_QSOProgress = REPLYING; break;
@@ -7185,7 +7185,7 @@ void MainWindow::guiUpdate()
       default: break;             // determined elsewhere
     }
     m_transmitting = true;
-    m_jtv->jtverseMultiTxStarted (); // JTverse hook
+    m_jtv->jtverseMultiTxStarted (); // JTVERSE-HOOK: mainwindow
     transmitDisplay (true);
     statusUpdate ();
   }
@@ -7270,7 +7270,7 @@ void MainWindow::guiUpdate()
 
     if(m_mode=="FST4") chk_FST4_freq_range();
     m_currentBand=m_config.bands()->find(m_freqNominal);
-    m_jtv->benchCheckBandChange (m_currentBand); // JTverse hook
+    m_jtv->benchCheckBandChange (m_currentBand); // JTVERSE-HOOK: mainwindow
     // Z
     /*
     if( SpecOp::HOUND == m_specOp ) {
@@ -7382,7 +7382,7 @@ void MainWindow::guiUpdate()
   }
   m_iptt0=g_iptt;
   m_btxok0=m_btxok;
-  m_jtv->onGuiUpdateTick (); // JTverse hook
+  m_jtv->onGuiUpdateTick (); // JTVERSE-HOOK: mainwindow
 
   if(m_tci_audio) {
     Q_EMIT m_config.transceiver_volume(m_config.volume());
@@ -7406,7 +7406,7 @@ void MainWindow::useNextCall()
 
 void MainWindow::startTx2()
 {
-  if (m_jtv->gateBlocksTx ()) return; // JTverse hook
+  if (m_jtv->gateBlocksTx ()) return; // JTVERSE-HOOK: mainwindow
   bool modulator_active;
   bool tci_active = m_tci_audio;
   if (tci_active) modulator_active = m_tci_mod_active;
@@ -7444,7 +7444,7 @@ void MainWindow::startTx2()
 
 void MainWindow::stopTx()
 {
-  m_jtv->onStopTx (false); // JTverse hook
+  m_jtv->onStopTx (false); // JTVERSE-HOOK: mainwindow
   if (m_tci_audio) Q_EMIT m_config.transceiver_modulator_stop();
   else Q_EMIT endTransmitMessage ();
   m_btxok = false;
@@ -7465,7 +7465,7 @@ void MainWindow::stopTx()
 
 void MainWindow::stopTx2()
 {
-  m_jtv->onStopTx (true); // JTverse hook
+  m_jtv->onStopTx (true); // JTVERSE-HOOK: mainwindow
   if (m_tci_audio) {
     Q_EMIT m_config.transceiver_ptt (false);    //Lower PTT
     monitor (true);
@@ -7772,7 +7772,7 @@ void MainWindow::doubleClickOnCall2(Qt::KeyboardModifiers modifiers)
 
 void MainWindow::doubleClickOnCall(Qt::KeyboardModifiers modifiers)
 {
-  if (m_jtv->onDoubleClickPre ()) return; // JTverse hook
+  if (m_jtv->onDoubleClickPre ()) return; // JTVERSE-HOOK: mainwindow
   QTextCursor cursor;
   if(m_mode=="FST4W") {
     MessageBox::information_message (this,
@@ -7826,7 +7826,7 @@ void MainWindow::doubleClickOnCall(Qt::KeyboardModifiers modifiers)
   m_bDoubleClicked = true;
   m_hisCall0 = m_hisCall;
   processMessage (message, modifiers);
-  m_jtv->onDoubleClickPost (); // JTverse hook
+  m_jtv->onDoubleClickPost (); // JTVERSE-HOOK: mainwindow
 }
 
 void MainWindow::processMessage (DecodedText const& message, Qt::KeyboardModifiers modifiers)
@@ -9348,14 +9348,14 @@ void MainWindow::acceptQSO (QDateTime const& QSO_date_off, QString const& call, 
                             , QString const& exchange_sent, QString const& exchange_rcvd
                             , QString const& propmode, QByteArray const& ADIF)
 {
-  m_jtv->onAcceptQsoPre (QSO_date_on, QSO_date_off, call, grid, dial_freq, mode, rpt_sent, rpt_received); // JTverse hook
+  m_jtv->onAcceptQsoPre (QSO_date_on, QSO_date_off, call, grid, dial_freq, mode, rpt_sent, rpt_received); // JTVERSE-HOOK: mainwindow
   QString date = QSO_date_on.toString("yyyyMMdd");
   if (!m_logBook.add (call, grid, m_config.bands()->find(dial_freq), mode, ADIF))
     {
       MessageBox::warning_message (this, tr ("Log file error"),
                                    tr ("Cannot open \"%1\"").arg (m_logBook.path ()));
     }
-  else m_jtv->onAcceptQsoLogged (ADIF); // JTverse hook
+  else m_jtv->onAcceptQsoLogged (ADIF); // JTVERSE-HOOK: mainwindow
 
   // ── Plot logged QSO on DXStationMap ───────────────────────────────────────
   if (m_dxStationMap) {
@@ -10499,7 +10499,7 @@ void MainWindow::fast_config(bool b)
 
 void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
 {
-  m_jtv->onTxFreqSpinChanged (); // JTverse hook
+  m_jtv->onTxFreqSpinChanged (); // JTVERSE-HOOK: mainwindow
   m_config.transceiver_tune (false);  // reset rig tuning
   m_wideGraph->setTxFreq(n);
 //  if (ui->cbHoldTxFreq->isChecked ()) ui->RxFreqSpinBox->setValue(n);
@@ -10521,7 +10521,7 @@ void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
       QTimer::singleShot (200, [=] {m_settings->setValue("TxFreq_old",ui->TxFreqSpinBox->value());});
   }
   if(m_specOp==SpecOp::FOX && !m_config.superFox()) QTimer::singleShot (50, [=] {m_TxFreqFox=n;});
-  m_jtv->jtverseUpdateTxMarkers (); // JTverse hook
+  m_jtv->jtverseUpdateTxMarkers (); // JTVERSE-HOOK: mainwindow
   statusUpdate ();
 }
 
@@ -10839,7 +10839,7 @@ void MainWindow::on_bandComboBox_activated (int index)
 
 void MainWindow::band_changed (Frequency f)
 {
-  m_jtv->onBandChanged (); // JTverse hook
+  m_jtv->onBandChanged (); // JTVERSE-HOOK: mainwindow
   // Don't allow a7 decodes during the first period because they can be leftovers from the previous band
   no_a7_decodes = true;
   QTimer::singleShot ((int(1500.0*m_TRperiod)), [=] {no_a7_decodes = false;});
@@ -10937,7 +10937,7 @@ void MainWindow::on_rptSpinBox_valueChanged(int n)
 
 void MainWindow::on_tuneButton_clicked (bool checked)
 {
-  if (m_jtv->blockRxOnlyTuneButton ()) return; // JTverse hook
+  if (m_jtv->blockRxOnlyTuneButton ()) return; // JTVERSE-HOOK: mainwindow
   // Z
   if (checked) tx_watchdog(false);
   // prevent tuning on top of a SuperFox message
@@ -10954,7 +10954,7 @@ void MainWindow::on_tuneButton_clicked (bool checked)
   if (lastChecked == checked) return;
   lastChecked = checked;
   if (checked && m_tune==false) { // we're starting tuning so remember Tx and change pwr to Tune value
-    if (m_config.pwrBandTuneMemory () && !m_jtv->benchPowerActive ()) { // JTverse hook
+    if (m_config.pwrBandTuneMemory () && !m_jtv->benchPowerActive ()) { // JTVERSE-HOOK: mainwindow
       auto const& curBand = ui->bandComboBox->currentText();
       m_pwrBandTxMemory[curBand] = ui->outAttenuation->value(); // remember our Tx pwr
       m_PwrBandSetOK = false;
@@ -10978,21 +10978,21 @@ void MainWindow::on_tuneButton_clicked (bool checked)
 
 void MainWindow::end_tuning ()
 {
-  bool const wasTwoTone = m_jtv->onEndTuningPre (); // JTverse hook
+  bool const wasTwoTone = m_jtv->onEndTuningPre (); // JTVERSE-HOOK: mainwindow
     // Z
     if (m_config.autoTune())
         stop_tuning();
     else
         on_stopTxButton_clicked ();
   // we're turning off so remember our Tune pwr setting and reset to Tx pwr
-  if ((m_config.pwrBandTuneMemory() || m_config.pwrBandTxMemory()) && !m_jtv->benchPowerActive ()) { // JTverse hook
+  if ((m_config.pwrBandTuneMemory() || m_config.pwrBandTxMemory()) && !m_jtv->benchPowerActive ()) { // JTVERSE-HOOK: mainwindow
     auto const& curBand = ui->bandComboBox->currentText();
     m_pwrBandTuneMemory[curBand] = ui->outAttenuation->value(); // remember our Tune pwr
     m_PwrBandSetOK = false;
     ui->outAttenuation->setValue(m_pwrBandTxMemory[curBand].toInt()); // set to Tx pwr
     m_PwrBandSetOK = true;
   }
-  m_jtv->onEndTuningPost (wasTwoTone); // JTverse hook
+  m_jtv->onEndTuningPost (wasTwoTone); // JTVERSE-HOOK: mainwindow
 }
 
 void MainWindow::stop_tuning ()
@@ -11062,7 +11062,7 @@ void MainWindow::on_readFreq_clicked()
 
 void MainWindow::setXIT(int n, Frequency base)
 {
-  if (m_jtv->onSetXit (n, base)) return; // JTverse hook
+  if (m_jtv->onSetXit (n, base)) return; // JTVERSE-HOOK: mainwindow
   if (m_transmitting && !m_config.tx_QSY_allowed ()) return;
   // If "CQ nnn ..." feature is active, set the proper Tx frequency
   if(m_config.split_mode () && ui->cbCQTx->isEnabled () && ui->cbCQTx->isVisible () &&
@@ -11274,7 +11274,7 @@ void MainWindow::rigFailure (QString const& reason)
 
 void MainWindow::transmit (double snr)
 {
-  if (m_jtv->gateBlocksTx ()) return; // JTverse hook
+  if (m_jtv->gateBlocksTx ()) return; // JTVERSE-HOOK: mainwindow
   double toneSpacing=0.0;
   if (m_mode == "JT65") {
     if(m_nSubMode==0) toneSpacing=11025.0/4096.0;
@@ -11304,8 +11304,8 @@ void MainWindow::transmit (double snr)
     if(m_config.x2ToneSpacing()) toneSpacing=2*12000.0/1920.0;
     if(m_config.x4ToneSpacing()) toneSpacing=4*12000.0/1920.0;
     if(SpecOp::FOX==m_specOp and !m_tune) toneSpacing=-1;
-    if(m_jtv->shouldUseMultiSentinel ()) toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel; // JTverse hook
-    if(SpecOp::FOX==m_specOp and m_config.superFox() and !m_jtv->useMultiStreamSentinelThisPeriod ()) { // JTverse hook
+    if(m_jtv->shouldUseMultiSentinel ()) toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel; // JTVERSE-HOOK: mainwindow
+    if(SpecOp::FOX==m_specOp and m_config.superFox() and !m_jtv->useMultiStreamSentinelThisPeriod ()) { // JTVERSE-HOOK: mainwindow
       if (m_tci_audio) {
         Q_EMIT m_config.transceiver_modulator_start(m_mode, NUM_SUPERFOX_SYMBOLS,
             1024.0,ui->TxFreqSpinBox->value()-m_XIT,
@@ -11333,7 +11333,7 @@ void MainWindow::transmit (double snr)
   if ((m_mode=="FT4" or m_mode=="FT2")) {
     m_dateTimeSentTx3=QDateTime::currentDateTimeUtc();
     toneSpacing=-2.0;                     //Transmit a pre-computed, filtered waveform.
-    if(m_jtv->shouldUseMultiSentinel (true)) toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel; // JTverse hook
+    if(m_jtv->shouldUseMultiSentinel (true)) toneSpacing = omnijt::MultiStreamTx::kModulatorToneSpacingSentinel; // JTVERSE-HOOK: mainwindow
     if (m_tci_audio) {
       Q_EMIT m_config.transceiver_modulator_start(m_mode, NUM_FT4_SYMBOLS,
              576.0,ui->TxFreqSpinBox->value()-m_XIT,
@@ -11538,7 +11538,7 @@ void MainWindow::on_outAttenuation_valueChanged (int a)
     QToolTip::showText (QCursor::pos (), tt_str, ui->outAttenuation);
   }
   QString curBand = ui->bandComboBox->currentText();
-  if (m_jtv->handleBenchAttenuation (a, dBAttn)) return; // JTverse hook
+  if (m_jtv->handleBenchAttenuation (a, dBAttn)) return; // JTVERSE-HOOK: mainwindow
   if (m_PwrBandSetOK && !m_tune && m_config.pwrBandTxMemory ()) {
     m_pwrBandTxMemory[curBand] = a; // remember our Tx pwr
   }
@@ -13872,7 +13872,7 @@ void MainWindow::foxTest()
     }
 }
 
-void MainWindow::write_all(QString txRx, QString message, int txFreqOverride) // JTverse hook
+void MainWindow::write_all(QString txRx, QString message, int txFreqOverride) // JTVERSE-HOOK: mainwindow
 {
   if (!(ui->actionDisable_writing_of_ALL_TXT->isChecked())) {
   QString line;
@@ -13911,7 +13911,7 @@ void MainWindow::write_all(QString txRx, QString message, int txFreqOverride) //
       msg = msg.mid(0, 15) + msg.mid(18, -1);
     }
 
-    t = t.asprintf("%5d",txFreqOverride >= 0 ? txFreqOverride : ui->TxFreqSpinBox->value()); // JTverse hook
+    t = t.asprintf("%5d",txFreqOverride >= 0 ? txFreqOverride : ui->TxFreqSpinBox->value()); // JTVERSE-HOOK: mainwindow
     if (txRx=="Tx") msg="   0  0.0" + t + " " + message;
     auto time = QDateTime::currentDateTimeUtc ();
     if( (txRx=="Rx" || txRx=="Ck") && !m_bFastMode ) time=m_dateTimeSeqStart;
@@ -14745,7 +14745,7 @@ bool MainWindow::callsignFiltered(DecodedText dt)
         return false;
     }
 
-    if (m_jtv->onCallsignFilteredSingleAuto ()) return false; // JTverse hook
+    if (m_jtv->onCallsignFilteredSingleAuto ()) return false; // JTVERSE-HOOK: mainwindow
     bool prio = false;
     bool forcePreferPromotion = cqTargetPreferMode && cqTargetPreferMatch && !m_priorityCallPreferCQTarget;
     bool skipAutoPriority = cqTargetPreferMode && m_priorityCallPreferCQTarget && !cqTargetPreferMatch;
@@ -15118,7 +15118,7 @@ void MainWindow::on_txrb6_doubleClicked ()
 }
 
 void MainWindow::leftClickHandler(Qt::KeyboardModifiers modifiers) {
-  m_jtv->onLeftClick (); // JTverse hook
+  m_jtv->onLeftClick (); // JTVERSE-HOOK: mainwindow
   if(modifiers==(Qt::ControlModifier)) {
     dxLookup(NULL, NULL);
   } else {
@@ -15770,7 +15770,7 @@ void MainWindow::ZProcess ()
     if (m_zdebug) log("ZProcess: m_hiscall: " + m_hisCall);
     if (m_zdebug) log("ZProcess: m_lastcall: " + m_lastCall);
 
-    if (!m_jtv->jtverseSingleAuto () && !ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked()) // JTverse hook
+    if (!m_jtv->jtverseSingleAuto () && !ui->autoButton->isChecked() && (ui->cbAutoCall->isChecked() || ui->cb_autoCallNext->isChecked()) // JTVERSE-HOOK: mainwindow
             && !m_priorityCall.isNull() && !m_priorityCall.isEmpty()
             && m_lastCall != m_priorityCall && (ui->dxCallEntry->text().isEmpty() || ui->dxCallEntry->text() == m_priorityCall)) {
         tx_watchdog(false);

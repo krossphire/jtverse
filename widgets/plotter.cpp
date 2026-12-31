@@ -139,7 +139,7 @@ void CPlotter::paintEvent(QPaintEvent *)                                // paint
       painter.drawPixmap(m_lastMouseX, 0, m_HoverOverlayPixmap);
     }
   }
-  if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.paintSlotBadges(this, painter, m_mode, m_startFreq, m_fSpan, [this](float f){return XfromFreq(f);}); // JTverse hook
+  if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.paintSlotBadges(this, painter, m_mode, m_startFreq, m_fSpan, [this](float f){return XfromFreq(f);}); // JTVERSE-HOOK: plotter
   m_lastPaintedX = m_lastMouseX;
   m_paintEventBusy=false;
 }
@@ -674,11 +674,11 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x1=XfromFreq(m_txFreq-0.5*bw); x2=XfromFreq(m_txFreq+0.5*bw);
     }
     if (m_bars) {
-      if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.drawTxBars(this, overPainter, bw, m_startFreq, m_fSpan, m_h, [this](float f){return XfromFreq(f);}); // JTverse hook
-      else {
+      if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.drawTxBars(this, overPainter, bw, m_startFreq, m_fSpan, m_h, [this](float f){return XfromFreq(f);}); // JTVERSE-HOOK: plotter
+      else { // JTVERSE-HOOK: plotter
       overPainter.setPen(Qt::red);                   // Tx bars
       overPainter.drawLine(x1,0,x1,m_h); overPainter.drawLine(x2,0,x2,m_h);
-      }
+      } // JTVERSE-HOOK: plotter
     }
   }
     if(m_mode=="JT9" or m_mode=="JT65" or m_mode.mid(0,4)=="WSPR" or m_mode=="Q65"
@@ -693,12 +693,12 @@ void CPlotter::DrawOverlay()                   //DrawOverlay()
       x2=XfromFreq(m_txFreq+0.5*bw);
     }
     // Draw the red goal post
-    if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.drawGoalPosts(this, painter0, bw, m_startFreq, m_fSpan, yTxTop, yh, [this](float f){return XfromFreq(f);}); // JTverse hook
-    else {
+    if (m_jtv.active(m_mode, m_bSuperFox)) m_jtv.drawGoalPosts(this, painter0, bw, m_startFreq, m_fSpan, yTxTop, yh, [this](float f){return XfromFreq(f);}); // JTVERSE-HOOK: plotter
+    else { // JTVERSE-HOOK: plotter
     painter0.drawLine(x1,yTxTop,x1,yTxTop+yh);
     painter0.drawLine(x1,yTxTop,x2,yTxTop);
     painter0.drawLine(x2,yTxTop,x2,yTxTop+yh);
-    }
+    } // JTVERSE-HOOK: plotter
   }
 
   QPainter hoverPainter(&m_HoverOverlayPixmap);
@@ -938,13 +938,13 @@ void CPlotter::setTxFreq(int n)                                 //setTxFreq
   update();
 }
 
-void CPlotter::setTxMarkers(std::vector<omnijt::TxMarker> const& markers) { // JTverse hook
-  if (m_jtv.setMarkers(markers)) { DrawOverlay(); update(); }
-}
-void CPlotter::changeEvent(QEvent *event) { // JTverse hook
-  QFrame::changeEvent(event);
-  if ((event->type()==QEvent::PaletteChange || event->type()==QEvent::StyleChange) && !m_jtv.txMarkers.empty()) { DrawOverlay(); update(); }
-}
+void CPlotter::setTxMarkers(std::vector<omnijt::TxMarker> const& markers) { // JTVERSE-HOOK: plotter
+  if (m_jtv.setMarkers(markers)) { DrawOverlay(); update(); } // JTVERSE-HOOK: plotter
+} // JTVERSE-HOOK: plotter
+void CPlotter::changeEvent(QEvent *event) { // JTVERSE-HOOK: plotter
+  QFrame::changeEvent(event); // JTVERSE-HOOK: plotter
+  if ((event->type()==QEvent::PaletteChange || event->type()==QEvent::StyleChange) && !m_jtv.txMarkers.empty()) { DrawOverlay(); update(); } // JTVERSE-HOOK: plotter
+} // JTVERSE-HOOK: plotter
 
 void CPlotter::setMode(QString mode)                            //setMode
 {

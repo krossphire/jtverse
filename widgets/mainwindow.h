@@ -113,13 +113,13 @@ class MultiSettings;
 class EqualizationToolsDialog;
 class DecodedText;
 
-namespace omnijt { struct MainWindowBridge; } // JTverse hook
+namespace omnijt { struct MainWindowBridge; } // JTVERSE-HOOK: mainwindow
 
 class MainWindow
   : public MultiGeometryWidget<3, QMainWindow>
 {
   Q_OBJECT;
-  friend struct omnijt::MainWindowBridge; // JTverse hook
+  friend struct omnijt::MainWindowBridge; // JTVERSE-HOOK: mainwindow
 
 public:
   using Frequency = Radio::Frequency;
@@ -1091,7 +1091,7 @@ private:
   void useNextCall();
   void abortQSO();
   void updateRate();
-  void write_all(QString txRx, QString message, int txFreqOverride = -1); // JTverse hook
+  void write_all(QString txRx, QString message, int txFreqOverride = -1); // JTVERSE-HOOK: mainwindow
   bool isWorked(int itype, QString key, float fMHz=0, QString="");
 
   QString save_wave_file (QString const& name
@@ -1148,7 +1148,7 @@ private:
 #ifdef FOX_OTP
   QString foxOTPcode();
 #endif
-  std::unique_ptr<omnijt::MainWindowBridge> m_jtv; // JTverse hook
+  std::unique_ptr<omnijt::MainWindowBridge> m_jtv; // JTVERSE-HOOK: mainwindow
 };
 
 extern int killbyname(const char* progName);

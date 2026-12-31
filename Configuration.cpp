@@ -1,5 +1,5 @@
 #include "Configuration.hpp"
-#include "jtverse/src/DisplayRules.hpp"
+#include "jtverse/src/DisplayRules.hpp" // JTVERSE-HOOK: configuration
 
 //
 // Read me!
@@ -881,7 +881,7 @@ QDir Configuration::data_dir () const {return m_->data_dir_;}
 QDir Configuration::writeable_data_dir () const {return m_->writeable_data_dir_;}
 QDir Configuration::temp_dir () const {return m_->temp_dir_;}
 
-QWidget * Configuration::dialog_widget () const {return const_cast<Configuration::impl *> (m_.operator-> ());}
+QWidget * Configuration::dialog_widget () const {return const_cast<Configuration::impl *> (m_.operator-> ());} // JTVERSE-HOOK: configuration
 
 void Configuration::select_tab (int index) {m_->ui_->configuration_tabs->setCurrentIndex (index);}
 int Configuration::exec () {return m_->exec ();}
@@ -1126,9 +1126,9 @@ void Configuration::transceiver_mode (MODE mode)
 
 void Configuration::transceiver_ptt (bool on)
 {
-#if OMNIJT_RX_ONLY
-  on = false;
-#endif
+#if OMNIJT_RX_ONLY // JTVERSE-HOOK: configuration
+  on = false; // JTVERSE-HOOK: configuration
+#endif // JTVERSE-HOOK: configuration
   LOG_TRACE (on << ' ' << m_->cached_rig_state_);
   m_->transceiver_ptt (on);
 }
@@ -1930,12 +1930,12 @@ void Configuration::impl::read_settings ()
   //  LOG_INFO(QString{"  %1 = %2"}.arg(item).arg(settings_->value(item).toString()));
   //}
 
-  {
-    QByteArray const g = settings_->value ("window/geometry").toByteArray ();
-    if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()),
-                                   static_cast<std::size_t> (g.size ())))
-      restoreGeometry (g);
-  }
+  { // JTVERSE-HOOK: configuration
+    QByteArray const g = settings_->value ("window/geometry").toByteArray (); // JTVERSE-HOOK: configuration
+    if (omnijt::isValidQtGeometry (reinterpret_cast<unsigned char const *> (g.constData ()), // JTVERSE-HOOK: configuration
+                                   static_cast<std::size_t> (g.size ()))) // JTVERSE-HOOK: configuration
+      restoreGeometry (g); // JTVERSE-HOOK: configuration
+  } // JTVERSE-HOOK: configuration
 
   my_callsign_ = settings_->value ("MyCall", QString {}).toString ();
   my_grid_ = settings_->value ("MyGrid", QString {}).toString ();
@@ -4066,9 +4066,9 @@ void Configuration::impl::transceiver_mode (MODE m)
 
 void Configuration::impl::transceiver_ptt (bool on)
 {
-#if OMNIJT_RX_ONLY
-  on = false;
-#endif
+#if OMNIJT_RX_ONLY // JTVERSE-HOOK: configuration
+  on = false; // JTVERSE-HOOK: configuration
+#endif // JTVERSE-HOOK: configuration
   cached_rig_state_.online (true); // we want the rig online
   set_cached_mode ();
   cached_rig_state_.ptt (on);

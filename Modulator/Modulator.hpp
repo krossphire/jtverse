@@ -5,7 +5,7 @@
 #include <QPointer>
 
 #include "Audio/AudioDevice.hpp"
-#include "jtverse/hooks/ModulatorHook.hpp" // JTverse hook
+#include "jtverse/hooks/ModulatorHook.hpp" // JTVERSE-HOOK: modulator
 
 class SoundOutput;
 
@@ -92,7 +92,7 @@ private:
   unsigned m_isym0;
   int m_j0;
   double m_toneFrequency0;
-  omnijt::ModulatorHook m_jtv; // JTverse hook
+  omnijt::ModulatorHook m_jtv; // JTVERSE-HOOK: modulator
 };
 
 #endif
