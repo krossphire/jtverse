@@ -246,7 +246,6 @@ struct MainWindowBridge
   std::vector<int> m_mqPendingSlots;
 
   bool m_jtverseCompactLayout {false};
-  QList<QPair<QWidget *, bool>> m_jtverseHiddenWidgets;
   QByteArray m_jtverseStockSplitter;
   omnijt::DecodePassDeduper m_jtverseDecodeDeduper;
   bool m_jtverseSkipLeftDisplay {false};

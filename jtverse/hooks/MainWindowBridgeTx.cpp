@@ -378,11 +378,6 @@ void omnijt::MainWindowBridge::jtverseEnsureTabToggleButton ()
   m_jtverseTabsToggle->setFixedHeight (20);
   QObject::connect (m_jtverseTabsToggle, &QToolButton::clicked, mw, [this] () {
     m_jtverseTabsCollapsed = !m_jtverseTabsCollapsed;
-    if (mw->m_settings)
-      {
-        SettingsGroup g {mw->m_settings, "MainWindow"};
-        mw->m_settings->setValue (QStringLiteral ("MultiQSO/TabsCollapsed"), m_jtverseTabsCollapsed);
-      }
     jtverseApplyTabCollapse ();
   });
   mw->ui->L_Right_Controls_Middle->addWidget (m_jtverseTabsToggle);
@@ -408,14 +403,14 @@ void omnijt::MainWindowBridge::jtverseApplyTabCollapse ()
   else
     {
       if (m_jtverseTabsToggle) m_jtverseTabsToggle->hide ();
-      if (!m_jtverseControlsWasHidden) mw->ui->controls_stack_widget->show ();
+      mw->ui->controls_stack_widget->setVisible (!m_jtverseControlsWasHidden);
     }
   if (mw->ui->centralWidget && mw->ui->centralWidget->layout ()) mw->ui->centralWidget->layout ()->activate ();
 }
 
 void omnijt::MainWindowBridge::jtverseUpdateCompactLayout ()
 {
-  if (!mw->ui || !mw->ui->tab) return;
+  if (!mw->ui || !mw->ui->controls_stack_widget) return;
   bool const want = jtverseCompactLayoutWanted ();
   if (want == m_jtverseCompactLayout)
     {
@@ -427,30 +422,15 @@ void omnijt::MainWindowBridge::jtverseUpdateCompactLayout ()
   if (want)
     {
       m_jtverseStockSplitter = mw->ui->decodes_splitter->saveState ();
-      m_jtverseControlsWasHidden = mw->ui->controls_stack_widget ? mw->ui->controls_stack_widget->isHidden () : false;
-      m_jtverseHiddenWidgets.clear ();
-      QList<QWidget *> targets;
-      // Stock Tx1-Tx6 message block: every child of the first tab page.
-      for (auto * w : mw->ui->tab->findChildren<QWidget *> (QString {}, Qt::FindDirectChildrenOnly))
-        targets << w;
-      // Call/Grid row.
-      targets << mw->ui->label << mw->ui->dxCallEntry << mw->ui->label_18 << mw->ui->dxGridEntry << mw->ui->cb_specialMode;
-      for (auto * w : targets)
-        {
-          if (!w) continue;
-          m_jtverseHiddenWidgets.append (qMakePair (w, w->isHidden ()));
-          w->hide ();
-        }
+      m_jtverseControlsWasHidden = mw->ui->controls_stack_widget->isHidden ();
       m_jtverseCompactLayout = true;
+      // Auto-collapse the lower-right panel every time Multi-QSO turns on;
+      // leave its stock contents untouched so expanding it shows the stock UI.
+      m_jtverseTabsCollapsed = true;
       jtverseApplyTabCollapse ();
     }
   else
     {
-      for (auto const& p : m_jtverseHiddenWidgets)
-        {
-          if (p.first && !p.second) p.first->show ();
-        }
-      m_jtverseHiddenWidgets.clear ();
       m_jtverseCompactLayout = false;
       jtverseApplyTabCollapse ();
       if (!m_jtverseStockSplitter.isEmpty ()

@@ -1531,7 +1531,6 @@ void omnijt::MainWindowBridge::writeSettings ()
   mw->m_settings->setValue ("MultiQSO/ReportCompensation", m_reportCompensation);
   mw->m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
   mw->m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
-  mw->m_settings->setValue ("MultiQSO/TabsCollapsed", m_jtverseTabsCollapsed);
   mw->m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
   mw->m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
   mw->m_settings->setValue ("MultiQSO/PrioritizeCallers", m_multiQsoSequencer.priorityConfig ().prioritizeCallers);
@@ -1578,7 +1577,6 @@ void omnijt::MainWindowBridge::readSettings ()
   m_reportComp.setEnabled (m_reportCompensation);
   m_showRecent = mw->m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
   m_clearSpotEnabled = mw->m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
-  m_jtverseTabsCollapsed = mw->m_settings->value ("MultiQSO/TabsCollapsed", true).toBool ();
   m_recentCount = qBound (3, mw->m_settings->value ("MultiQSO/RecentCount", 6).toInt (), 6);
   applyAlpha4DisplaySettings ();
   {
