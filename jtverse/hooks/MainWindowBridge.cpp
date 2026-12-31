@@ -869,27 +869,7 @@ void omnijt::MainWindowBridge::applyJtverseSettingsTab ()
 
   if (mw->m_settings)
     {
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/MaxQSOs"), n);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/AlwaysPrioritizeNeededDXCC"), v.priority.alwaysPrioritizeNeededDxcc);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/PrioritizeCallers"), v.priority.prioritizeCallers);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/PriorityRules"), QString::fromStdString (v.priority.serialize ()));
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/AbandonCooldownMin"), m_multiQsoSequencer.abandonCooldownMinutes ());
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/Slot3WhenNeeded"), m_slot3WhenNeeded);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/ReportCompensation"), m_reportCompensation);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/ShowRecent"), m_showRecent);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/ClearSpot"), m_clearSpotEnabled);
-      mw->m_settings->setValue (QStringLiteral ("MultiQSO/RecentCount"), m_recentCount);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/Enabled"), m_diagConfig.enabled);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/SaveTxWav"), m_diagConfig.saveTxWav);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/SaveRxWav"), m_diagConfig.saveRxWav);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/EventLog"), m_diagConfig.eventLog);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/RateStats"), m_diagConfig.rateStats);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/HealthLog"), m_diagConfig.healthLog);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/MaxAgeDays"), m_diagConfig.maxAgeDays);
-      mw->m_settings->setValue (QStringLiteral ("Diagnostics/MaxSizeMB"), m_diagConfig.maxSizeMb);
+      saveJtverseSettings ();
       mw->m_settings->sync ();
     }
 }
@@ -1522,30 +1502,64 @@ int omnijt::MainWindowBridge::persistableOutAttenuation (int sliderVal) const
   return m_benchPower.persistableUnits (sliderVal);
 }
 
+namespace {
+// Always address [JTverse] at INI root, saving and restoring any active QSettings group stack.
+struct RootJtverseGroup
+{
+  QSettings * s;
+  QStringList savedGroups;
+  explicit RootJtverseGroup (QSettings * settings) : s {settings}
+  {
+    if (!s) return;
+    QString const grp = s->group ();
+    if (!grp.isEmpty ())
+      {
+        savedGroups = grp.split ('/', QString::SkipEmptyParts);
+        for (int i = 0; i < savedGroups.size (); ++i) s->endGroup ();
+      }
+    s->beginGroup (QStringLiteral ("JTverse"));
+  }
+  ~RootJtverseGroup ()
+  {
+    if (!s) return;
+    s->endGroup ();
+    for (QString const& g : savedGroups) s->beginGroup (g);
+  }
+};
+} // namespace
+
+void omnijt::MainWindowBridge::saveJtverseSettings ()
+{
+  if (!mw->m_settings) return;
+  RootJtverseGroup g {mw->m_settings};
+  mw->m_settings->setValue (QStringLiteral ("SchemaVersion"), 1);
+  mw->m_settings->setValue (QStringLiteral ("MaxQSOs"), m_multiQsoSequencer.maxQsos ());
+  mw->m_settings->setValue (QStringLiteral ("DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
+  mw->m_settings->setValue (QStringLiteral ("AbandonCooldownMin"), m_multiQsoSequencer.abandonCooldownMinutes ());
+  mw->m_settings->setValue (QStringLiteral ("Slot3WhenNeeded"), m_slot3WhenNeeded);
+  mw->m_settings->setValue (QStringLiteral ("ReportCompensation"), m_reportCompensation);
+  mw->m_settings->setValue (QStringLiteral ("ShowRecent"), m_showRecent);
+  mw->m_settings->setValue (QStringLiteral ("ClearSpot"), m_clearSpotEnabled);
+  mw->m_settings->setValue (QStringLiteral ("RecentCount"), m_recentCount);
+  mw->m_settings->setValue (QStringLiteral ("AlwaysPrioritizeNeededDXCC"), m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
+  mw->m_settings->setValue (QStringLiteral ("PrioritizeCallers"), m_multiQsoSequencer.priorityConfig ().prioritizeCallers);
+  mw->m_settings->setValue (QStringLiteral ("PriorityRules"), QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
+  mw->m_settings->setValue (QStringLiteral ("Favorites"), QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().favorites)));
+  mw->m_settings->setValue (QStringLiteral ("Blocklist"), QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().blocklist)));
+  mw->m_settings->setValue (QStringLiteral ("TargetPeakDbfs"), m_multiStreamTargetPeakDbfs);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsEnabled"), m_diagConfig.enabled);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsSaveTxWav"), m_diagConfig.saveTxWav);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsSaveRxWav"), m_diagConfig.saveRxWav);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsEventLog"), m_diagConfig.eventLog);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsRateStats"), m_diagConfig.rateStats);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsHealthLog"), m_diagConfig.healthLog);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsMaxAgeDays"), m_diagConfig.maxAgeDays);
+  mw->m_settings->setValue (QStringLiteral ("DiagnosticsMaxSizeMB"), m_diagConfig.maxSizeMb);
+}
+
 void omnijt::MainWindowBridge::writeSettings ()
 {
-  mw->m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
-  mw->m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
-  mw->m_settings->setValue ("MultiQSO/AbandonCooldownMin", m_multiQsoSequencer.abandonCooldownMinutes ());
-  mw->m_settings->setValue ("MultiQSO/Slot3WhenNeeded", m_slot3WhenNeeded);
-  mw->m_settings->setValue ("MultiQSO/ReportCompensation", m_reportCompensation);
-  mw->m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
-  mw->m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
-  mw->m_settings->setValue ("MultiQSO/RecentCount", m_recentCount);
-  mw->m_settings->setValue ("MultiQSO/AlwaysPrioritizeNeededDXCC", m_multiQsoSequencer.priorityConfig ().alwaysPrioritizeNeededDxcc);
-  mw->m_settings->setValue ("MultiQSO/PrioritizeCallers", m_multiQsoSequencer.priorityConfig ().prioritizeCallers);
-  mw->m_settings->setValue ("MultiQSO/PriorityRules", QString::fromStdString (m_multiQsoSequencer.priorityConfig ().serialize ()));
-  mw->m_settings->setValue ("MultiQSO/Favorites", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().favorites)));
-  mw->m_settings->setValue ("MultiQSO/Blocklist", QString::fromStdString (omnijt::serializeCallList (m_multiQsoSequencer.priorityConfig ().blocklist)));
-  mw->m_settings->setValue ("MultiQSO/TargetPeakDbfs", m_multiStreamTargetPeakDbfs);
-  mw->m_settings->setValue ("Diagnostics/Enabled", m_diagConfig.enabled);
-  mw->m_settings->setValue ("Diagnostics/SaveTxWav", m_diagConfig.saveTxWav);
-  mw->m_settings->setValue ("Diagnostics/SaveRxWav", m_diagConfig.saveRxWav);
-  mw->m_settings->setValue ("Diagnostics/EventLog", m_diagConfig.eventLog);
-  mw->m_settings->setValue ("Diagnostics/RateStats", m_diagConfig.rateStats);
-  mw->m_settings->setValue ("Diagnostics/HealthLog", m_diagConfig.healthLog);
-  mw->m_settings->setValue ("Diagnostics/MaxAgeDays", m_diagConfig.maxAgeDays);
-  mw->m_settings->setValue ("Diagnostics/MaxSizeMB", m_diagConfig.maxSizeMb);
+  saveJtverseSettings ();
   omnijt::Diag::instance ().writeSessionStats ();
 }
 
@@ -1569,19 +1583,31 @@ bool omnijt::MainWindowBridge::isValidSplitter (QByteArray const& s) const
 
 void omnijt::MainWindowBridge::readSettings ()
 {
-  int maxQ = qBound (1, mw->m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
-  m_multiQsoSequencer.setDupeWindowDays (mw->m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
-  m_multiQsoSequencer.setAbandonCooldownMinutes (mw->m_settings->value ("MultiQSO/AbandonCooldownMin", 10).toInt ());
-  m_slot3WhenNeeded = mw->m_settings->value ("MultiQSO/Slot3WhenNeeded", false).toBool ();
-  m_reportCompensation = mw->m_settings->value ("MultiQSO/ReportCompensation", true).toBool ();
+  auto jtvVal = [&] (char const* jtvKey, char const* legacyKey, QVariant const& def) -> QVariant {
+    {
+      RootJtverseGroup g {mw->m_settings};
+      if (mw->m_settings->contains (QString::fromLatin1 (jtvKey)))
+        return mw->m_settings->value (QString::fromLatin1 (jtvKey), def);
+    }
+    if (legacyKey && mw->m_settings->contains (QString::fromLatin1 (legacyKey)))
+      return mw->m_settings->value (QString::fromLatin1 (legacyKey), def);
+    return def;
+  };
+
+  int maxQ = qBound (1, jtvVal ("MaxQSOs", "MultiQSO/MaxQSOs", 1).toInt (), 3);
+  m_multiQsoSequencer.setDupeWindowDays (jtvVal ("DupeWindowDays", "MultiQSO/DupeWindowDays", 30).toInt ());
+  m_multiQsoSequencer.setAbandonCooldownMinutes (jtvVal ("AbandonCooldownMin", "MultiQSO/AbandonCooldownMin", 10).toInt ());
+  m_slot3WhenNeeded = jtvVal ("Slot3WhenNeeded", "MultiQSO/Slot3WhenNeeded", false).toBool ();
+  m_reportCompensation = jtvVal ("ReportCompensation", "MultiQSO/ReportCompensation", true).toBool ();
   m_reportComp.setEnabled (m_reportCompensation);
-  m_showRecent = mw->m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
-  m_clearSpotEnabled = mw->m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
-  m_recentCount = qBound (3, mw->m_settings->value ("MultiQSO/RecentCount", 6).toInt (), 6);
+  m_showRecent = jtvVal ("ShowRecent", "MultiQSO/ShowRecent", true).toBool ();
+  m_clearSpotEnabled = jtvVal ("ClearSpot", "MultiQSO/ClearSpot", true).toBool ();
+  m_recentCount = qBound (3, jtvVal ("RecentCount", "MultiQSO/RecentCount", 6).toInt (), 6);
   applyAlpha4DisplaySettings ();
   {
     QString const currentGroup = mw->m_settings->group ();
-    if (!currentGroup.isEmpty ()) mw->m_settings->endGroup ();
+    QStringList const saved = currentGroup.split ('/', QString::SkipEmptyParts);
+    for (int i = 0; i < saved.size (); ++i) mw->m_settings->endGroup ();
     for (QString const& key : mw->m_settings->allKeys ())
       {
         QString const low = key.toLower ();
@@ -1589,31 +1615,31 @@ void omnijt::MainWindowBridge::readSettings ()
             || low.endsWith ("/multiqso/simulate") || low.endsWith ("/multiqso/simsendudplog"))
           mw->m_settings->remove (key);
       }
-    if (!currentGroup.isEmpty ()) mw->m_settings->beginGroup (currentGroup);
+    for (QString const& g : saved) mw->m_settings->beginGroup (g);
     mw->m_settings->sync ();
   }
-  auto pcfg = omnijt::PriorityConfig::deserialize (mw->m_settings->value ("MultiQSO/PriorityRules").toString ().toStdString ());
-  pcfg.alwaysPrioritizeNeededDxcc = mw->m_settings->value ("MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
-  pcfg.prioritizeCallers = mw->m_settings->value ("MultiQSO/PrioritizeCallers", true).toBool ();
-  pcfg.favorites = omnijt::deserializeCallList (mw->m_settings->value ("MultiQSO/Favorites").toString ().toStdString ());
-  pcfg.blocklist = omnijt::deserializeCallList (mw->m_settings->value ("MultiQSO/Blocklist").toString ().toStdString ());
+  auto pcfg = omnijt::PriorityConfig::deserialize (jtvVal ("PriorityRules", "MultiQSO/PriorityRules", QString {}).toString ().toStdString ());
+  pcfg.alwaysPrioritizeNeededDxcc = jtvVal ("AlwaysPrioritizeNeededDXCC", "MultiQSO/AlwaysPrioritizeNeededDXCC", true).toBool ();
+  pcfg.prioritizeCallers = jtvVal ("PrioritizeCallers", "MultiQSO/PrioritizeCallers", true).toBool ();
+  pcfg.favorites = omnijt::deserializeCallList (jtvVal ("Favorites", "MultiQSO/Favorites", QString {}).toString ().toStdString ());
+  pcfg.blocklist = omnijt::deserializeCallList (jtvVal ("Blocklist", "MultiQSO/Blocklist", QString {}).toString ().toStdString ());
   m_multiQsoSequencer.setPriorityConfig (pcfg);
   if (m_maxQsosCombo) m_maxQsosCombo->setCurrentIndex (maxQ - 1);
   m_multiQsoSequencer.setMaxQsos (maxQ);
   if (m_multiQsoStrip) m_multiQsoStrip->setSlotCount (maxQ);
-  m_multiStreamTargetPeakDbfs = qBound (-12.0, mw->m_settings->value ("MultiQSO/TargetPeakDbfs", -1.0).toDouble (), -1.0);
+  m_multiStreamTargetPeakDbfs = qBound (-12.0, jtvVal ("TargetPeakDbfs", "MultiQSO/TargetPeakDbfs", -1.0).toDouble (), -1.0);
   m_txGate.dummyLoadTestMode = false;
   m_useMultiStreamSentinelThisPeriod = false;
   updateJtverseWindowTitle ();
   if (m_multiQsoStrip) m_multiQsoStrip->setDummyLoadTestMode (false);
-  m_diagConfig.enabled = mw->m_settings->value ("Diagnostics/Enabled", true).toBool ();
-  m_diagConfig.saveTxWav = mw->m_settings->value ("Diagnostics/SaveTxWav", true).toBool ();
-  m_diagConfig.saveRxWav = mw->m_settings->value ("Diagnostics/SaveRxWav", false).toBool ();
-  m_diagConfig.eventLog = mw->m_settings->value ("Diagnostics/EventLog", true).toBool ();
-  m_diagConfig.rateStats = mw->m_settings->value ("Diagnostics/RateStats", true).toBool ();
-  m_diagConfig.healthLog = mw->m_settings->value ("Diagnostics/HealthLog", true).toBool ();
-  m_diagConfig.maxAgeDays = qMax (1, mw->m_settings->value ("Diagnostics/MaxAgeDays", 14).toInt ());
-  m_diagConfig.maxSizeMb = qMax (10, mw->m_settings->value ("Diagnostics/MaxSizeMB", 2048).toInt ());
+  m_diagConfig.enabled = jtvVal ("DiagnosticsEnabled", "Diagnostics/Enabled", true).toBool ();
+  m_diagConfig.saveTxWav = jtvVal ("DiagnosticsSaveTxWav", "Diagnostics/SaveTxWav", true).toBool ();
+  m_diagConfig.saveRxWav = jtvVal ("DiagnosticsSaveRxWav", "Diagnostics/SaveRxWav", false).toBool ();
+  m_diagConfig.eventLog = jtvVal ("DiagnosticsEventLog", "Diagnostics/EventLog", true).toBool ();
+  m_diagConfig.rateStats = jtvVal ("DiagnosticsRateStats", "Diagnostics/RateStats", true).toBool ();
+  m_diagConfig.healthLog = jtvVal ("DiagnosticsHealthLog", "Diagnostics/HealthLog", true).toBool ();
+  m_diagConfig.maxAgeDays = qMax (1, jtvVal ("DiagnosticsMaxAgeDays", "Diagnostics/MaxAgeDays", 14).toInt ());
+  m_diagConfig.maxSizeMb = qMax (10, jtvVal ("DiagnosticsMaxSizeMB", "Diagnostics/MaxSizeMB", 2048).toInt ());
   QString const diagDir = QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation) + QStringLiteral ("/diag");
   omnijt::Diag::instance ().setBaseDir (diagDir.toStdString ());
   omnijt::Diag::instance ().setConfig (m_diagConfig);

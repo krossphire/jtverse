@@ -63,6 +63,7 @@ struct MainWindowBridge
   void onConstructed ();
   void onDestructing ();
   int persistableOutAttenuation (int sliderVal) const;
+  void saveJtverseSettings ();
   void writeSettings ();
   QByteArray validateGeometry (QByteArray const& g, QByteArray const& fallback) const;
   bool isValidState (QByteArray const& s) const;

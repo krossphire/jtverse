@@ -1,4 +1,5 @@
 #include "jtverse/src/SettingsImport.hpp"
+#include "jtverse/src/SettingsMigration.hpp"
 #include "jtverse/src/SafetyOverrides.hpp"
 
 #include <QCoreApplication>
@@ -565,6 +566,19 @@ namespace omnijt
     QString const destIni = currentIniPath ();
     QString const targetVer = QStringLiteral (OMNIJT_VERSION);
 
+    auto runMigration = [&] () {
+      SettingsMigrationResult mr;
+      if (!SettingsMigration::migrateFile (destIni.toStdString (), mr))
+        {
+          qWarning ().noquote () << OMNIJT_APP_NAME ": settings migration failed:" << QString::fromStdString (mr.error);
+        }
+      else if (mr.migrated)
+        {
+          qInfo ().noquote () << OMNIJT_APP_NAME ": migrated" << mr.migratedKeys
+                              << "legacy settings to [JTverse] (backup:" << QString::fromStdString (mr.backupPath) << ")";
+        }
+    };
+
     if (QFileInfo::exists (destIni))
       {
         QFile f {destIni};
@@ -572,12 +586,20 @@ namespace omnijt
           {
             QByteArray const bytes = f.readAll ();
             f.close ();
-            if (readImportedForVersion (bytes) == targetVer) return;
+            if (readImportedForVersion (bytes) == targetVer)
+              {
+                runMigration ();
+                return;
+              }
           }
       }
 
     auto const candidates = findUpstreamInis ();
-    if (candidates.isEmpty ()) return;
+    if (candidates.isEmpty ())
+      {
+        runMigration ();
+        return;
+      }
 
     auto const& best = candidates.first ();
 #if OMNIJT_RX_ONLY
@@ -596,6 +618,7 @@ namespace omnijt
         return;
       }
 
+    runMigration ();
     maybeCopyWorkedBeforeLogReadOnly (best.dataDir);
     g_startupImportStatus = r.statusLine;
     qInfo ().noquote () << OMNIJT_APP_NAME ":" << r.statusLine << "from" << best.iniPath;
@@ -682,6 +705,10 @@ namespace omnijt
         return false;
       }
 
+    {
+      SettingsMigrationResult mr;
+      SettingsMigration::migrateFile (destIni.toStdString (), mr);
+    }
     maybeCopyWorkedBeforeLogReadOnly (chosenDataDir);
     return true;
   }
