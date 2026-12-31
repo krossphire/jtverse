@@ -6,6 +6,7 @@
 
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/Slot3Level.hpp"
+#include "omnijt/ReportCompensation.hpp"
 #include "omnijt/MultiStreamTx.hpp"
 
 #include <cmath>
@@ -495,6 +496,198 @@ void testSlot3SecondPass ()
   }
 }
 
+
+void testReportCompensation ()
+{
+  auto dbOf = [] (double scale) { return 20.0 * std::log10 (scale); };
+  auto withinCap = [] (std::vector<double> const& s) {
+    double const lo = ReportCompensation::capLow () - 1e-9;
+    double const hi = ReportCompensation::capHigh () + 1e-9;
+    for (double v : s) if (v < lo || v > hi) return false;
+    return true;
+  };
+  auto sumOf = [] (std::vector<double> const& s) {
+    double t = 0; for (double v : s) t += v; return t;
+  };
+
+  // Cap on every stream, 2 streams. Weak partner gets the boost, the other
+  // cannot go below -3 dB, so the boost stops near +2.2 dB.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-18");
+    c.noteReport ("W2BBB", "-05");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    check (d.applied, "2 streams: compensation applied");
+    check (withinCap (d.scale), "2 streams: every stream within +/-3 dB");
+    check (std::abs (sumOf (d.scale) - 2.0) < 1e-9, "2 streams: amplitude sum held");
+    check (std::abs (dbOf (d.scale[1]) + 3.0) < 0.02, "2 streams: stronger partner at -3 dB");
+    check (dbOf (d.scale[0]) > 2.1 && dbOf (d.scale[0]) < 2.3, "2 streams: weak partner about +2.2 dB");
+  }
+
+  // Cap on every stream, 3 streams. One weak partner can reach +3 dB.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-20");
+    c.noteReport ("W2BBB", "-04");
+    c.noteReport ("W3CCC", "-06");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -09"}, {1, 2, 3});
+    check (d.applied, "3 streams: compensation applied");
+    check (withinCap (d.scale), "3 streams: every stream within +/-3 dB");
+    check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "3 streams: amplitude sum held");
+    check (std::abs (dbOf (d.scale[0]) - 3.0) < 0.05, "3 streams: weak partner reaches +3 dB cap");
+  }
+
+  // Two weak partners boosted: the strong one is held at -3 dB, and the boosted
+  // ones share the remaining amplitude without either exceeding +3 dB.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-20");
+    c.noteReport ("W2BBB", "-19");
+    c.noteReport ("W3CCC", "+05");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -09"}, {1, 2, 3});
+    check (withinCap (d.scale), "3 streams, two weak: every stream within cap");
+    check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "3 streams, two weak: sum held");
+    check (std::abs (dbOf (d.scale[2]) + 3.0) < 0.05, "3 streams, two weak: strongest held at -3 dB");
+  }
+
+  // OFF gives exact parity.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-18");
+    c.noteReport ("W2BBB", "-02");
+    auto d = c.decide (false, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    check (!d.applied && d.scale[0] == 1.0 && d.scale[1] == 1.0, "OFF: exact parity");
+  }
+
+  // 2 dB deadband.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-10");
+    c.noteReport ("W2BBB", "-11");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    check (!d.applied && d.scale[0] == 1.0 && d.scale[1] == 1.0, "deadband: 1 dB difference stays even");
+    ReportCompensation e;
+    e.noteReport ("W1AAA", "-10");
+    e.noteReport ("W2BBB", "-12");
+    auto f = e.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    check (f.applied, "deadband: 2 dB difference is compensated");
+  }
+
+  // -20 clamp: -28 and -20 are treated the same.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-28");
+    c.noteReport ("W2BBB", "-08");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    ReportCompensation e;
+    e.noteReport ("W1AAA", "-20");
+    e.noteReport ("W2BBB", "-08");
+    auto f = e.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    check (std::abs (d.scale[0] - f.scale[0]) < 1e-12 && std::abs (d.scale[1] - f.scale[1]) < 1e-12,
+           "-20 clamp: report below -20 equals -20");
+    double n = 0;
+    check (c.newestNorm ("W1AAA", n) && std::abs (n + 20.0) < 1e-9, "-20 clamp: stored normalized report is -20");
+  }
+
+  // New QSO with no report gets even weight before renormalization.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-18");
+    c.noteReport ("W2BBB", "-06");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "CQ K5PO EM26"}, {1, 2, 3});
+    check (d.applied, "CQ stream: reported partners still balanced");
+    check (!d.hasReport[2], "CQ stream has no report of us");
+    check (withinCap (d.scale), "CQ stream: cap holds");
+    check (std::abs (sumOf (d.scale) - 3.0) < 1e-9, "CQ stream: sum held");
+  }
+
+  // Normalization prevents hunting. Partner SNR tracks our transmitted level.
+  {
+    ReportCompensation c;
+    double baseA = -16.0;
+    double baseB = -6.0;
+    std::vector<double> weak;
+    for (int p = 0; p < 8; ++p)
+      {
+        double levelA = 0.0, levelB = 0.0;
+        // Reports measure the previous transmission's level.
+        auto prev = c.lastDecision ();
+        if (p > 0 && prev.scale.size () == 2)
+          {
+            levelA = prev.levelDb[0];
+            levelB = prev.levelDb[1];
+          }
+        char ra[16], rb[16];
+        std::snprintf (ra, sizeof (ra), "%+.0f", baseA + levelA);
+        std::snprintf (rb, sizeof (rb), "%+.0f", baseB + levelB);
+        c.noteReport ("W1AAA", ra);
+        c.noteReport ("W2BBB", rb);
+        auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+        c.noteTransmitted ({"W1AAA K5PO -10", "W2BBB K5PO -08"}, d.scale);
+        weak.push_back (dbOf (d.scale[0]));
+      }
+    bool stable = true;
+    for (std::size_t i = 2; i < weak.size (); ++i)
+      if (std::abs (weak[i] - weak[1]) > 0.05) stable = false;
+    check (weak[1] > 1.0, "hunting: weak partner is boosted");
+    check (stable, "hunting: normalized weight converges with no oscillation");
+  }
+
+  // Late swap reuses stored weights and does not exceed the period total.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-18");
+    c.noteReport ("W2BBB", "-05");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    auto same = c.weightsForLateSwap ({"W1AAA K5PO R-10", "W2BBB K5PO -08"}, {1, 2});
+    check (std::abs (same[0] - d.scale[0]) < 1e-12 && std::abs (same[1] - d.scale[1]) < 1e-12,
+           "late swap: same streams keep stored weights");
+    auto added = c.weightsForLateSwap ({"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -12"}, {1, 2, 3});
+    check (sumOf (added) <= 2.0 + 1e-9, "late swap: added stream does not push sum over the period total");
+  }
+
+  // Interaction with slot 3 on demand: divisor 2 at Max 3 raises the even level,
+  // and compensation still holds the sum and the cap. Deferral threshold stays -18 raw.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-18");
+    c.noteReport ("W2BBB", "-04");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08"}, {1, 2});
+    MultiStreamTxConfig cfg;
+    cfg.maxQsos = 3;
+    cfg.levelDivisor = 2;
+    cfg.txUnlockSetting = true;
+    cfg.streamScales = d.scale;
+    std::vector<StreamSpec> two = {{"W1AAA K5PO -10", 1000.0}, {"W2BBB K5PO -08", 1060.0}};
+    auto evenCfg = cfg;
+    evenCfg.streamScales.clear ();
+    auto even = MultiStreamTx::generate (two, evenCfg);
+    auto comp = MultiStreamTx::generate (two, cfg);
+    check (std::abs (even.perStreamGain / (even.targetPeakLinear / 2.0) - 1.0) < 1e-9,
+           "slot 3 on demand: even split uses divisor 2");
+    check (comp.peakLinear <= comp.targetPeakLinear + 1e-6, "slot 3 on demand: compensated peak at or below targetPeak");
+    check (withinCap (d.scale) && std::abs (sumOf (d.scale) - 2.0) < 1e-9,
+           "slot 3 on demand: compensation keeps cap and sum");
+    check (Slot3LevelSchedule::kWeakReportDb == -18, "slot 3 deferral still uses -18 dB");
+  }
+
+  // Generator peak with stubs may be silent; still check the scale contract.
+  {
+    ReportCompensation c;
+    c.noteReport ("W1AAA", "-20");
+    c.noteReport ("W2BBB", "-02");
+    c.noteReport ("W3CCC", "-03");
+    auto d = c.decide (true, {"W1AAA K5PO -10", "W2BBB K5PO -08", "W3CCC K5PO -09"}, {1, 2, 3});
+    MultiStreamTxConfig cfg;
+    cfg.maxQsos = 3;
+    cfg.txUnlockSetting = true;
+    cfg.streamScales = d.scale;
+    auto r = MultiStreamTx::generate ({{"W1AAA K5PO -10", 1000.0}, {"W2BBB K5PO -08", 1060.0}, {"W3CCC K5PO -09", 1120.0}}, cfg);
+    check (r.ok, "compensated 3-stream waveform generates");
+    check (r.peakLinear <= r.targetPeakLinear + 1e-6, "compensated peak at or below targetPeak");
+  }
+}
+
 } // namespace
 
 int main ()
@@ -504,6 +697,7 @@ int main ()
   testDirectCallerCooldown ();
   testSlot3Level ();
   testSlot3SecondPass ();
+  testReportCompensation ();
   std::cout << "test_tweaks: " << gPass << " passed, " << gFail << " failed\n";
   return gFail == 0 ? 0 : 1;
 }

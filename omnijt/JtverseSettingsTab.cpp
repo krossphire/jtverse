@@ -168,6 +168,10 @@ namespace omnijt
     m_slot3WhenNeeded = new QCheckBox (tr ("Open slot 3 only when needed (Max QSOs 3: use the 2-stream level until a third station takes slot 3)"), pr);
     m_slot3WhenNeeded->setToolTip (tr ("Off by default. When on and Max QSOs is 3, every stream is sent at the Max QSOs 2 level (-6.0 dB) while at most 2 slots are in use. When a third station takes slot 3, all streams drop to the 3-stream level (-9.5 dB). The level only changes when a new TX period starts, never mid-transmission. After slot 3 frees, the 3-stream level is kept for at least 2 more TX periods to avoid switching back and forth."));
     prLay->addWidget (m_slot3WhenNeeded);
+    m_reportCompensation = new QCheckBox (tr ("Balance power by signal reports"), pr);
+    m_reportCompensation->setToolTip (tr ("On by default. When a partner reports us weaker than the others, gently shift audio share toward that stream. Each stream stays within 3 dB of the even split, and the total amplitude stays the same. Off keeps exact parity."));
+    m_reportCompensation->setChecked (true);
+    prLay->addWidget (m_reportCompensation);
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
     m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
     prLay->addWidget (m_alwaysDxcc);
@@ -235,6 +239,7 @@ namespace omnijt
       m_dupeWindow->setCurrentIndex (m_dupeWindow->findData (30));
       m_cooldown->setCurrentIndex (m_cooldown->findData (10));
       m_slot3WhenNeeded->setChecked (false);
+      m_reportCompensation->setChecked (true);
     });
     connect (m_rules, &QListWidget::currentRowChanged, this, [this] (int) { updateRuleButtons (); });
     connect (m_rules->model (), &QAbstractItemModel::rowsMoved, this, [this] () {
@@ -512,6 +517,7 @@ namespace omnijt
       m_cooldown->setCurrentIndex (ci >= 0 ? ci : m_cooldown->findData (10));
     }
     m_slot3WhenNeeded->setChecked (v.slot3WhenNeeded);
+    m_reportCompensation->setChecked (v.reportCompensation);
     m_showRecent->setChecked (v.showRecent);
     m_clearSpot->setChecked (v.clearSpot);
     m_recentCount->setValue (qBound (3, v.recentCount, 6));
@@ -567,6 +573,7 @@ namespace omnijt
     v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
     v.abandonCooldownMin = m_cooldown->currentData ().toInt ();
     v.slot3WhenNeeded = m_slot3WhenNeeded->isChecked ();
+    v.reportCompensation = m_reportCompensation->isChecked ();
     v.showRecent = m_showRecent->isChecked ();
     v.clearSpot = m_clearSpot->isChecked ();
     v.recentCount = m_recentCount->value ();

@@ -368,7 +368,18 @@ namespace omnijt
           res.messagesSent.push_back (trimRight (msgSentBuf, sizeof (msgSentBuf)));
           res.freqsHz.push_back (spec.freqHz);
 
-          double const g = res.perStreamGain;
+          double g = res.perStreamGain;
+          if (config.streamScales.size () == streams.size ())
+            {
+              double scaleSum = 0.0;
+              for (double sc : config.streamScales) scaleSum += sc;
+              double const n = static_cast<double> (streams.size ());
+              double scale = config.streamScales[res.messagesSent.size () - 1];
+              if (!(scale > 0.0) || !std::isfinite (scale)) scale = 1.0;
+              // Hold the amplitude total at the even split. Never raise it.
+              if (scaleSum > n && scaleSum > 0.0) scale *= n / scaleSum;
+              g *= scale;
+            }
           for (int k = 0; k < nwave; ++k)
             {
               sumDouble[static_cast<std::size_t> (k)] +=

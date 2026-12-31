@@ -36,6 +36,7 @@ namespace omnijt
     // tweaks
     int abandonCooldownMin {10};   // MultiQSO/AbandonCooldownMin; 0 = Off
     bool slot3WhenNeeded {false};  // MultiQSO/Slot3WhenNeeded; opt-in, default off
+    bool reportCompensation {true}; // MultiQSO/ReportCompensation; default on
     bool showRecent {true};
     int recentCount {6};
     // alpha6: NOT persisted; always OFF at launch
@@ -87,6 +88,7 @@ namespace omnijt
     QComboBox * m_dupeWindow {nullptr};
     QComboBox * m_cooldown {nullptr};
     QCheckBox * m_slot3WhenNeeded {nullptr};
+    QCheckBox * m_reportCompensation {nullptr};
     QCheckBox * m_showRecent {nullptr};
     QCheckBox * m_clearSpot {nullptr};
     QSpinBox * m_recentCount {nullptr};

@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[2]
 lib = root / "lib"
 build = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/jtverse-slot3-render").resolve()
 build.mkdir(parents=True, exist_ok=True)
+tool = sys.argv[2] if len(sys.argv) > 2 else "slot3_render"
 
 texts = {}
 for p in sorted(lib.rglob("*")):
@@ -47,7 +48,7 @@ for rel in ["timer_module.f90", "ft2/gfsk_pulse.f90", "ft8/genft8.f90", "ft4/gen
             "ft8/gen_ft8wave.f90", "ft4/gen_ft4wave.f90"]:
     add(str(lib/rel))
 
-sources = ["omnijt/tools/slot3_render.cpp", "omnijt/MultiStreamTx.cpp", "omnijt/MultiQsoSequencer.cpp",
+sources = [f"omnijt/tools/{tool}.cpp", "omnijt/MultiStreamTx.cpp", "omnijt/MultiQsoSequencer.cpp",
            "omnijt/ManualAdd.cpp", "omnijt/Alpha4Common.cpp", "lib/crc14.cpp"]
 cxx = ["g++", "-std=c++17", "-O1", "-I", str(root), "-I", str(root/"omnijt")]
 
@@ -91,7 +92,7 @@ for s in sources:
     subprocess.run(cxx + ["-c", str(root/s), "-o", obj], check=True)
     cpp_objs.append(obj)
 
-exe = build / "slot3_render"
+exe = build / tool
 for attempt in range(100):
     cmd = cxx + cpp_objs + objs + ["-lgfortran", "-lquadmath", "-pthread", "-o", str(exe)]
     r = subprocess.run(cmd, cwd=build, capture_output=True, text=True)

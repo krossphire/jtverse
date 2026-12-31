@@ -44,6 +44,10 @@ namespace omnijt
     // tweaks: per-stream level divisor override (0 = use maxQsos). Used by
     // "Open slot 3 only when needed": 2 while at most 2 streams go out at Max QSOs 3.
     int levelDivisor {0};
+    // Report compensation: amplitude of each stream relative to the even split.
+    // Empty means exact parity. The generator holds the sum of these scales at
+    // the stream count, so the amplitude total matches the even split.
+    std::vector<double> streamScales;
     double clusterSpacingHz {60.0};     // Default tight cluster spacing (Hz)
     uint64_t ditherSeed {0x5A17C0FFEE1234ULL}; // Deterministic TPDF seed (0 -> default)
     // Future TX unlock setting (default OFF). Has NO effect when compiled with

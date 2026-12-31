@@ -288,7 +288,15 @@ bool omnijt::MainWindowBridge::jtverseRefreshActiveMultiTx (std::vector<std::str
     return false;
 
   auto const audio = omnijt::clusterForTxFreq (txMsgs, m_mqTx.txFreq, m_mqTx.xit, m_mqTx.cfg.mode);
-  auto res = omnijt::MultiStreamTx::generate (audio, m_mqTx.cfg);
+  auto swapCfg = m_mqTx.cfg;
+  if (m_reportCompensation)
+    {
+      auto const slots = omnijt::markerSlotsFor (txMsgs, m_multiQsoSequencer.qsoSlots ());
+      swapCfg.streamScales = m_reportComp.weightsForLateSwap (txMsgs, slots);
+      m_reportComp.noteTransmitted (txMsgs, swapCfg.streamScales);
+    }
+  else swapCfg.streamScales.clear ();
+  auto res = omnijt::MultiStreamTx::generate (audio, swapCfg);
   if (!m_txGate.checkBufferAndLatchClip (res))
     return false;
 
@@ -494,6 +502,7 @@ void omnijt::MainWindowBridge::jtverseCheckContextChange ()
     {
       m_multiQsoSequencer.clearAllCooldowns ();
       m_slot3Level.reset ();
+      m_reportComp.clear ();
       m_jtverseDialDebouncer.reset (static_cast<int64_t> (dial));
       jtverseClearSlotsOnContextChange (reason, prevBand, prevMode, prevDial);
       return;

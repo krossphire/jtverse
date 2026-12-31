@@ -6,6 +6,7 @@
 
 #include "omnijt/MultiQsoSequencer.hpp"
 #include "omnijt/Slot3Level.hpp"
+#include "omnijt/ReportCompensation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -407,6 +408,7 @@ struct Config {
   bool counterfactual = true;
   bool guided = false;         // incident replay: follow the real logged picks
   bool slot3WhenNeeded = false; // tweaks: apply weak-partner deferral as in the app
+  bool reportComp = false;      // tweaks: balance power by signal reports
 };
 
 struct QsoRec { std::string call; int64_t on; int64_t off; };
@@ -429,6 +431,7 @@ struct Result {
   int lvl3 = 0;   // tweaks: TX periods at the 3-stream level
   int lvlOther = 0;
   int lvlOpened = 0, lvlDeferred = 0, lvlSteppedDown = 0;
+  std::vector<double> compDb; // per directed stream, weight relative to even, dB
   std::vector<std::string> trace;
   int64_t wrapDoneAt = -1;
 };
@@ -487,6 +490,7 @@ Result run (Window const& w, Config const& cfg, bool trace)
   Log const& log = *w.log;
   PartnerModel pm = buildModel (log);
   Slot3LevelSchedule slot3;
+  ReportCompensation comp;
   Result res;
 
   MultiQsoSequencer seq (cfg.maxQsos);
@@ -734,6 +738,8 @@ Result run (Window const& w, Config const& cfg, bool trace)
           for (auto* v : {&early, &late})
             for (auto const& d : *v)
               if (strip (d.toCall) == "K5PO") repliesAt[t].insert (strip (d.fromCall));
+          for (auto* v : {&early, &late})
+            for (auto const& d : *v) comp.noteDecode (d, "K5PO");
           // caller accounting
           for (auto* v : {&early, &late})
             for (auto const& d : *v)
@@ -983,6 +989,24 @@ Result run (Window const& w, Config const& cfg, bool trace)
               if (trace && !slot3.reason ().empty ())
                 res.trace.push_back (hms (t) + "  slot3-level " + slot3.reason () + ": " + slot3.detail ());
             }
+          if (cfg.maxQsos >= 2 && enabled && !air.empty ())
+            {
+              std::vector<int> slots;
+              auto decision = comp.decide (cfg.reportComp, pendingEarly.empty () ? air : pendingEarly, slots);
+              auto scales = decision.scale;
+              auto sent = pendingEarly.empty () ? air : pendingEarly;
+              if (air != sent)
+                {
+                  scales = comp.weightsForLateSwap (air, slots);
+                  sent = air;
+                }
+              comp.noteTransmitted (sent, scales);
+              for (std::size_t i = 0; i < sent.size () && i < scales.size (); ++i)
+                {
+                  if (destOf (sent[i]) == "CQ") continue;
+                  res.compDb.push_back (scales[i] > 0.0 ? 20.0 * std::log10 (scales[i]) : 0.0);
+                }
+            }
           if (!air.empty ())
             {
               ++res.txPeriods;
@@ -1097,12 +1121,14 @@ int main (int argc, char** argv)
 {
   std::string dir = argc > 1 ? argv[1] : "/workspace/kiwi-imd/logcheck";
   bool trace = false;
+  bool reportCompTable = false;
   std::string only;
   for (int i = 2; i < argc; ++i)
     {
       std::string a = argv[i];
       if (a == "--trace") trace = true;
       else if (a.rfind ("--window=", 0) == 0) only = a.substr (9);
+      else if (a == "--report-comp") reportCompTable = true;
     }
   Log m20 = loadLogs ({dir + "/20m/ALL_tail.txt", dir + "/20m/ALL_tail2.txt"}, "14.074", "FT8");
   m20.band = "20m";
@@ -1171,6 +1197,73 @@ int main (int argc, char** argv)
             }
         }
     }
+  if (reportCompTable)
+    {
+      std::printf ("\nREPORT COMPENSATION (replay cannot model SNR gains; weights only)\n");
+      std::printf ("| window | Max | compensation | directed streams | even | boosted | reduced | min dB | max dB | mean dB |\n");
+      std::printf ("|---|---|---|---|---|---|---|---|---|---|\n");
+      for (auto const& w : windows)
+        {
+          if (!only.empty () && w.name.find (only) == std::string::npos) continue;
+          for (int mq : {2, 3})
+            for (int on : {0, 1})
+              {
+                Config c;
+                c.name = on ? "compensation on" : "compensation off";
+                c.maxQsos = mq;
+                c.answerCallers = true;
+                c.lateSwap = true;
+                c.hunt = w.hunt;
+                c.reportComp = on != 0;
+                Result r = run (w, c, false);
+                int even = 0, boosted = 0, reduced = 0;
+                double mn = 0, mx = 0, sum = 0;
+                for (std::size_t i = 0; i < r.compDb.size (); ++i)
+                  {
+                    double v = r.compDb[i];
+                    if (i == 0 || v < mn) mn = v;
+                    if (i == 0 || v > mx) mx = v;
+                    sum += v;
+                    if (v > 0.05) ++boosted;
+                    else if (v < -0.05) ++reduced;
+                    else ++even;
+                  }
+                double mean = r.compDb.empty () ? 0.0 : sum / static_cast<double> (r.compDb.size ());
+                std::printf ("| %s | %d | %s | %d | %d | %d | %d | %+.2f | %+.2f | %+.2f |\n",
+                  w.name.c_str (), mq, on ? "on" : "off", static_cast<int> (r.compDb.size ()),
+                  even, boosted, reduced, mn, mx, mean);
+              }
+          for (int on : {0, 1})
+            {
+              Config c;
+              c.name = on ? "compensation on" : "compensation off";
+              c.maxQsos = 3;
+              c.answerCallers = true;
+              c.lateSwap = true;
+              c.hunt = w.hunt;
+              c.slot3WhenNeeded = true;
+              c.reportComp = on != 0;
+              Result r = run (w, c, false);
+              int even = 0, boosted = 0, reduced = 0;
+              double mn = 0, mx = 0, sum = 0;
+              for (std::size_t i = 0; i < r.compDb.size (); ++i)
+                {
+                  double v = r.compDb[i];
+                  if (i == 0 || v < mn) mn = v;
+                  if (i == 0 || v > mx) mx = v;
+                  sum += v;
+                  if (v > 0.05) ++boosted;
+                  else if (v < -0.05) ++reduced;
+                  else ++even;
+                }
+              double mean = r.compDb.empty () ? 0.0 : sum / static_cast<double> (r.compDb.size ());
+              std::printf ("| %s | 3 slot3-on-demand | %s | %d | %d | %d | %d | %+.2f | %+.2f | %+.2f |\n",
+                w.name.c_str (), on ? "on" : "off", static_cast<int> (r.compDb.size ()),
+                even, boosted, reduced, mn, mx, mean);
+            }
+        }
+    }
+
   std::printf ("\nQSO LISTS\n");
   for (auto const& l : qsoLists) std::printf ("%s\n", l.c_str ());
 
