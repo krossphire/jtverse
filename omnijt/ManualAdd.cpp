@@ -225,7 +225,6 @@ void MultiQsoSequencer::rememberCallers (std::vector<DecodedInput> const& decode
 
 int MultiQsoSequencer::bestCaller (int64_t nowUtcSec) const
 {
-  (void) nowUtcSec;
   int best = -1;
   int const locked = lockedTxParity ();
   std::vector<int64_t> bestKeys;
@@ -233,6 +232,7 @@ int MultiQsoSequencer::bestCaller (int64_t nowUtcSec) const
     {
       auto const& w = waitingCallers_[i];
       if (locked >= 0 && w.txParity != locked) continue;
+      if (isCoolingDown (w.input.fromCall, nowUtcSec)) continue;   // tweaks
       auto keys = rankKeys (w.input, i);
       if (best < 0 || keys > bestKeys)
         {
@@ -338,6 +338,7 @@ ManualAddResult MultiQsoSequencer::manualAdd (DecodedInput const& d, int rxPerio
   std::string const call = normalizeCall (d.fromCall);
   if (call.empty () || call == normalizeCall (myCall_)) return res;
   if (maxQsos_ <= 1) return res;
+  clearCooldown (call);   // tweaks: a manual double-click ignores and clears the cool-down
 
   // G9: update band/mode context before checking Next so stale picks from another
   // band/mode are cleared first.
@@ -671,6 +672,7 @@ std::vector<CompletedQso> MultiQsoSequencer::clearActiveForQsy (int64_t nowUtcSe
   waitingCallers_.clear ();
   heldLogged_.clear ();
   lastSnr_.clear ();
+  // tweaks: cool-downs are cleared by syncCooldownContext when band or mode changes
   clearSingle ();
   return completed;
 }

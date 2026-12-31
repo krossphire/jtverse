@@ -760,6 +760,8 @@ void omnijt::MainWindowBridge::loadJtverseSettingsTab ()
   v.priority = m_multiQsoSequencer.priorityConfig ();
   v.diag = m_diagConfig;
   v.dupeWindowDays = m_multiQsoSequencer.dupeWindowDays ();
+  v.abandonCooldownMin = m_multiQsoSequencer.abandonCooldownMinutes ();
+  v.slot3WhenNeeded = m_slot3WhenNeeded;
   v.showRecent = m_showRecent;
   v.clearSpot = m_clearSpotEnabled;
   v.recentCount = m_recentCount;
@@ -801,6 +803,8 @@ void omnijt::MainWindowBridge::applyJtverseSettingsTab ()
 
   m_multiQsoSequencer.setPriorityConfig (v.priority);
   m_multiQsoSequencer.setDupeWindowDays (v.dupeWindowDays);
+  m_multiQsoSequencer.setAbandonCooldownMinutes (v.abandonCooldownMin);
+  m_slot3WhenNeeded = v.slot3WhenNeeded;
   m_showRecent = v.showRecent;
   m_clearSpotEnabled = v.clearSpot;
   m_recentCount = qBound (3, v.recentCount, 6);
@@ -851,6 +855,8 @@ void omnijt::MainWindowBridge::applyJtverseSettingsTab ()
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/Favorites"), QString::fromStdString (omnijt::serializeCallList (v.priority.favorites)));
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/Blocklist"), QString::fromStdString (omnijt::serializeCallList (v.priority.blocklist)));
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/DupeWindowDays"), m_multiQsoSequencer.dupeWindowDays ());
+      mw->m_settings->setValue (QStringLiteral ("MultiQSO/AbandonCooldownMin"), m_multiQsoSequencer.abandonCooldownMinutes ());
+      mw->m_settings->setValue (QStringLiteral ("MultiQSO/Slot3WhenNeeded"), m_slot3WhenNeeded);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/ShowRecent"), m_showRecent);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/ClearSpot"), m_clearSpotEnabled);
       mw->m_settings->setValue (QStringLiteral ("MultiQSO/RecentCount"), m_recentCount);
@@ -981,6 +987,22 @@ bool omnijt::MainWindowBridge::prepareMultiStreamTxWaveform ()
   txcfg.targetPeakDbfs = std::min (m_multiStreamTargetPeakDbfs, -1.0);
   txcfg.txUnlockSetting = m_txGate.dummyLoadTestMode
     || m_txGate.evaluate (maxQsos) == omnijt::TxGateDecision::AllowMultiStream;
+  // tweaks: slot 3 only when needed. Decided here, once per TX period, when the
+  // waveform is built; stored in m_mqTx.cfg so late swaps reuse the same level.
+  {
+    bool slot3Busy = false;
+    for (auto const& sl : m_multiQsoSequencer.qsoSlots ())
+      if (sl.index >= 2 && !sl.isEmpty ()) slot3Busy = true;
+    bool const thirdWaiting = !slot3Busy && txMsgs.size () < 3 && m_multiQsoSequencer.hasNext ();
+    txcfg.levelDivisor = m_slot3Level.decideAtPeriodStart (
+      m_slot3WhenNeeded, maxQsos, slot3Busy ? std::max (3, static_cast<int> (txMsgs.size ())) : static_cast<int> (txMsgs.size ()), thirdWaiting);
+    if (m_slot3WhenNeeded && maxQsos == 3 && m_multiQsoStrip)
+      {
+        m_multiQsoStrip->setTxReadout (static_cast<int> (txMsgs.size ()),
+          -20.0 * std::log10 (static_cast<double> (txcfg.levelDivisor)),
+          std::min (m_multiStreamTargetPeakDbfs, -1.0), true);
+      }
+  }
 
   auto const txRes = omnijt::MultiStreamTx::generate (specs, txcfg);
   QString const band = mw->m_currentBand.isEmpty () ? mw->m_config.bands ()->find (mw->m_freqNominal) : mw->m_currentBand;
@@ -1433,6 +1455,8 @@ void omnijt::MainWindowBridge::writeSettings ()
 {
   mw->m_settings->setValue ("MultiQSO/MaxQSOs", m_multiQsoSequencer.maxQsos ());
   mw->m_settings->setValue ("MultiQSO/DupeWindowDays", m_multiQsoSequencer.dupeWindowDays ());
+  mw->m_settings->setValue ("MultiQSO/AbandonCooldownMin", m_multiQsoSequencer.abandonCooldownMinutes ());
+  mw->m_settings->setValue ("MultiQSO/Slot3WhenNeeded", m_slot3WhenNeeded);
   mw->m_settings->setValue ("MultiQSO/ShowRecent", m_showRecent);
   mw->m_settings->setValue ("MultiQSO/ClearSpot", m_clearSpotEnabled);
   mw->m_settings->setValue ("MultiQSO/TabsCollapsed", m_jtverseTabsCollapsed);
@@ -1476,6 +1500,8 @@ void omnijt::MainWindowBridge::readSettings ()
 {
   int maxQ = qBound (1, mw->m_settings->value ("MultiQSO/MaxQSOs", 1).toInt (), 3);
   m_multiQsoSequencer.setDupeWindowDays (mw->m_settings->value ("MultiQSO/DupeWindowDays", 30).toInt ());
+  m_multiQsoSequencer.setAbandonCooldownMinutes (mw->m_settings->value ("MultiQSO/AbandonCooldownMin", 10).toInt ());
+  m_slot3WhenNeeded = mw->m_settings->value ("MultiQSO/Slot3WhenNeeded", false).toBool ();
   m_showRecent = mw->m_settings->value ("MultiQSO/ShowRecent", true).toBool ();
   m_clearSpotEnabled = mw->m_settings->value ("MultiQSO/ClearSpot", true).toBool ();
   m_jtverseTabsCollapsed = mw->m_settings->value ("MultiQSO/TabsCollapsed", true).toBool ();

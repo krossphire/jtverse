@@ -16,6 +16,7 @@
 #include "omnijt/JtverseSettingsTab.hpp"
 #include "omnijt/LogQueue.hpp"
 #include "omnijt/MultiQsoSequencer.hpp"
+#include "omnijt/Slot3Level.hpp"
 #include "omnijt/MultiQsoSlotStrip.hpp"
 #include "omnijt/MultiStreamTx.hpp"
 #include "omnijt/SettingsImport.hpp"
@@ -300,6 +301,8 @@ struct MainWindowBridge
   JtverseTxState m_mqTx;
 
   bool m_showRecent {true};
+  bool m_slot3WhenNeeded {false};   // tweaks: MultiQSO/Slot3WhenNeeded
+  omnijt::Slot3LevelSchedule m_slot3Level;   // tweaks: level schedule for that option
   int m_recentCount {6};
   QPoint m_a4DragStart;
   QString m_a4DragLine;

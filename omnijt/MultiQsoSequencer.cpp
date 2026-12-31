@@ -889,6 +889,42 @@ int MultiQsoSequencer::findUnansweredBumpableSlot () const
   return bestIdx;
 }
 
+// tweaks: abandoned-station cool-down.
+void MultiQsoSequencer::syncCooldownContext (std::string const& band, std::string const& mode)
+{
+  std::string const b = upperTrim (band), m = upperTrim (mode);
+  if ((!cooldownBand_.empty () && cooldownBand_ != b) || (!cooldownMode_.empty () && cooldownMode_ != m))
+    {
+      // Band or mode change clears cool-downs, same as slots.
+      abandonCooldown_.clear ();
+      singleCooldown_.clear ();
+    }
+  cooldownBand_ = b;
+  cooldownMode_ = m;
+}
+
+void MultiQsoSequencer::noteAbandoned (std::string const& call, int64_t nowUtcSec)
+{
+  if (abandonCooldownMin_ <= 0) return;
+  std::string const c = normalizeCall (call);
+  if (c.empty ()) return;
+  abandonCooldown_[c] = nowUtcSec + static_cast<int64_t> (abandonCooldownMin_) * 60;
+}
+
+bool MultiQsoSequencer::isCoolingDown (std::string const& call, int64_t nowUtcSec) const
+{
+  if (abandonCooldownMin_ <= 0) return false;
+  auto it = abandonCooldown_.find (normalizeCall (call));
+  return it != abandonCooldown_.end () && nowUtcSec < it->second;
+}
+
+void MultiQsoSequencer::clearCooldown (std::string const& call)
+{
+  std::string const c = normalizeCall (call);
+  abandonCooldown_.erase (c);
+  singleCooldown_.erase (c);
+}
+
 PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& decodes,
                                                int rxPeriodParity,
                                                int64_t nowUtcSec,
@@ -896,11 +932,14 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
                                                std::string const& mode)
 {
   PeriodResult result;
+  syncCooldownContext (band, mode);
   for (auto const& d : decodes) noteCq (d);
   int const txParity = (rxPeriodParity == 0) ? 1 : 0;
   int const slotCount = static_cast<int> (slots_.size ());
   bool const multi = (maxQsos_ > 1 || slotCount > 1) && !singleBridge_;
   std::vector<bool> newlyPlaced (static_cast<size_t> (slotCount), false);
+  std::vector<bool> loggedBefore (slots_.size (), false);
+  for (size_t i = 0; i < slots_.size (); ++i) loggedBefore[i] = slots_[i].step == QsoStep::Logged;
   if (multi)
     {
       setQueueContext (band, mode);
@@ -1128,7 +1167,20 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
           ev.txParity = s.txParity;
           result.droppedCalls.push_back (s.call);
           emitEvent (ev);
-          singleCooldown_[normalizeCall (s.call)] = nowUtcSec + 600;
+          bool stillCallingUs = false;
+          for (auto const& dd : decodes)
+            {
+              if (normalizeCall (dd.fromCall) == normalizeCall (s.call)
+                  && stripBrackets (dd.toCall) == myCall_)
+                stillCallingUs = true;
+            }
+          // Max QSOs 1 keeps its existing rule: any abandon starts the cool-down.
+          if (true)
+            {
+              if (abandonCooldownMin_ > 0)
+                singleCooldown_[normalizeCall (s.call)] = nowUtcSec + static_cast<int64_t> (abandonCooldownMin_) * 60;
+              noteAbandoned (s.call, nowUtcSec);
+            }
           s = QsoSlot {};
           s.index = i;
           continue;
@@ -1159,6 +1211,17 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               ev.retries = s.tries;
               ev.txParity = s.txParity;
               emitEvent (ev);
+              // tweaks: automation gave up on this station; cool it down, unless
+              // the station is still calling us (it did answer; it just did not
+              // advance), in which case it stays eligible.
+              bool stillCallingUs = false;
+              for (auto const& dd : decodes)
+                {
+                  if (normalizeCall (dd.fromCall) == normalizeCall (s.call)
+                      && stripBrackets (dd.toCall) == myCall_)
+                    stillCallingUs = true;
+                }
+              if (!stillCallingUs) noteAbandoned (s.call, nowUtcSec);
             }
           int idx = s.index;
           s = QsoSlot {};
@@ -1222,6 +1285,44 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       return result;
     }
 
+  // tweaks: a partner RR73/RRR/73 that decoded late (after this period's TX was
+  // decided) completes the QSO. If nothing more is owed to that partner (we owe
+  // no courtesy 73), free the slot now so the late pass can place a waiting
+  // caller or the next pick, which reaches the air through the existing faded
+  // late-swap path. Logging already happened above (completedNow is guarded by
+  // !s.logged), so nothing is logged twice. A slot that still owes a courtesy
+  // 73 keeps it and is freed on the next period as before.
+  if (lateDecode_ && multi)
+    {
+      for (int i = 0; i < slotCount; ++i)
+        {
+          auto& s = slots_[static_cast<size_t> (i)];
+          if (s.step != QsoStep::Logged || !s.nextTxMessage.empty ()) continue;
+          // Only a QSO that completed on this late pass; one already Logged by the
+          // early pass keeps its card until the next period, as before.
+          if (static_cast<size_t> (i) < loggedBefore.size () && loggedBefore[static_cast<size_t> (i)]) continue;
+          int idx = s.index;
+          for (auto it = heldLogged_.begin (); it != heldLogged_.end (); ++it)
+            {
+              if (normalizeCall (it->call) == normalizeCall (s.call))
+                {
+                  result.released.push_back (*it);
+                  heldLogged_.erase (it);
+                  break;
+                }
+            }
+          SequencerEventInfo ev;
+          ev.type = "release";
+          ev.slot = i;
+          ev.call = s.call;
+          ev.reason = "late end-of-QSO decode: slot freed in the same cycle";
+          ev.txParity = s.txParity;
+          emitEvent (ev);
+          s = QsoSlot {};
+          s.index = idx;
+        }
+    }
+
     // Determine required TX parity if any active slots exist (Hunt mode keeps
   // all slots on the same TX parity).
   int lockedTxParity = -1;
@@ -1256,10 +1357,13 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
       // candidate list, so they can neither be picked nor bumped in.
       if (isDupe (d, from, band, mode, nowUtcSec)) continue;
       if (isCallActive (from)) continue;
+      // tweaks: skip stations cooling down after automation abandoned them.
+      // Applies to needed DXCC too: one that ignored 3 calls still cools down.
+      if (isCoolingDown (from, nowUtcSec)) continue;
       if (singleBridge_)
         {
           auto cooldown = singleCooldown_.find (normalizeCall (from));
-          if (cooldown != singleCooldown_.end ())
+          if (abandonCooldownMin_ > 0 && cooldown != singleCooldown_.end ())
             {
               if (nowUtcSec < cooldown->second) continue;
               singleCooldown_.erase (cooldown);
@@ -1309,6 +1413,7 @@ PeriodResult MultiQsoSequencer::processPeriod (std::vector<DecodedInput> const& 
               auto const& w = waitingCallers_[i];
               int const locked = this->MultiQsoSequencer::lockedTxParity ();
               if (locked >= 0 && w.txParity != locked) continue;
+              if (isCoolingDown (w.input.fromCall, nowUtcSec)) continue;   // tweaks
               candidates.push_back ({&remembered[i], scoreCandidate (w.input), rankKeys (w.input, i), i});
             }
           std::stable_sort (candidates.begin (), candidates.end (),
@@ -1702,6 +1807,7 @@ void MultiQsoSequencer::pinSingle (std::string const& call)
   if (maxQsos_ != 1 || slots_.empty ()) return;
   std::string const c = normalizeCall (call);
   if (c.empty ()) return;
+  clearCooldown (c);   // tweaks: manual double-click at Max QSOs 1
   singleUsed_ = true;
   auto& s = slots_[0];
   if (s.isEmpty () || normalizeCall (s.call) != c)

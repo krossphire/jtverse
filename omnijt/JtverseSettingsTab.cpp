@@ -148,6 +148,26 @@ namespace omnijt
       dwRow->addStretch (1);
       prLay->addLayout (dwRow);
     }
+    {
+      // tweaks: cool-down for stations automation abandoned after 3 tries.
+      auto * cdRow = new QHBoxLayout ();
+      auto * cdLabel = new QLabel (tr ("Automation: after giving up on a station, don't call it again on this band and mode for:"), pr);
+      m_cooldown = new QComboBox (pr);
+      for (int m : cooldownChoices ())
+        {
+          m_cooldown->addItem (m == 0 ? tr ("Off") : tr ("%1 min").arg (m), m);
+        }
+      QString const cdTip = tr ("Applies to Auto CQ, Auto Call and stations calling you. Default 10 min. A station automation dropped after its tries ran out with no answer is skipped until the cool-down ends, even a needed new DXCC. A manual double-click always works the station and clears its cool-down. A band or mode change clears all cool-downs.");
+      m_cooldown->setToolTip (cdTip);
+      cdLabel->setToolTip (cdTip);
+      cdRow->addWidget (cdLabel);
+      cdRow->addWidget (m_cooldown);
+      cdRow->addStretch (1);
+      prLay->addLayout (cdRow);
+    }
+    m_slot3WhenNeeded = new QCheckBox (tr ("Open slot 3 only when needed (Max QSOs 3: use the 2-stream level until a third station takes slot 3)"), pr);
+    m_slot3WhenNeeded->setToolTip (tr ("Off by default. When on and Max QSOs is 3, every stream is sent at the Max QSOs 2 level (-6.0 dB) while at most 2 slots are in use. When a third station takes slot 3, all streams drop to the 3-stream level (-9.5 dB). The level only changes when a new TX period starts, never mid-transmission. After slot 3 frees, the 3-stream level is kept for at least 2 more TX periods to avoid switching back and forth."));
+    prLay->addWidget (m_slot3WhenNeeded);
     m_alwaysDxcc = new QCheckBox (tr ("Always prioritize needed DXCC (may bump a QSO in progress before the report stage)"), pr);
     m_alwaysDxcc->setToolTip (tr ("A station from a DXCC you have never worked goes ahead of every rule below. If all slots are busy, it may replace the least advanced QSO, but never one that has reached the report stage."));
     prLay->addWidget (m_alwaysDxcc);
@@ -213,6 +233,8 @@ namespace omnijt
     connect (m_defaults, &QPushButton::clicked, this, [this] () {
       buildRuleList (PriorityConfig::defaults ());
       m_dupeWindow->setCurrentIndex (m_dupeWindow->findData (30));
+      m_cooldown->setCurrentIndex (m_cooldown->findData (10));
+      m_slot3WhenNeeded->setChecked (false);
     });
     connect (m_rules, &QListWidget::currentRowChanged, this, [this] (int) { updateRuleButtons (); });
     connect (m_rules->model (), &QAbstractItemModel::rowsMoved, this, [this] () {
@@ -485,6 +507,11 @@ namespace omnijt
       int const di = m_dupeWindow->findData (sanitizeDupeWindowDays (v.dupeWindowDays));
       m_dupeWindow->setCurrentIndex (di >= 0 ? di : m_dupeWindow->findData (30));
     }
+    {
+      int const ci = m_cooldown->findData (sanitizeCooldownMinutes (v.abandonCooldownMin));
+      m_cooldown->setCurrentIndex (ci >= 0 ? ci : m_cooldown->findData (10));
+    }
+    m_slot3WhenNeeded->setChecked (v.slot3WhenNeeded);
     m_showRecent->setChecked (v.showRecent);
     m_clearSpot->setChecked (v.clearSpot);
     m_recentCount->setValue (qBound (3, v.recentCount, 6));
@@ -538,6 +565,8 @@ namespace omnijt
     v.priority.alwaysPrioritizeNeededDxcc = m_alwaysDxcc->isChecked ();
     v.priority.prioritizeCallers = m_prioritizeCallers->isChecked ();
     v.dupeWindowDays = m_dupeWindow->currentData ().toInt ();
+    v.abandonCooldownMin = m_cooldown->currentData ().toInt ();
+    v.slot3WhenNeeded = m_slot3WhenNeeded->isChecked ();
     v.showRecent = m_showRecent->isChecked ();
     v.clearSpot = m_clearSpot->isChecked ();
     v.recentCount = m_recentCount->value ();

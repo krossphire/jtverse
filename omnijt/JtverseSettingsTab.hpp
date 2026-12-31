@@ -33,6 +33,9 @@ namespace omnijt
     DiagConfig diag;
     // alpha4
     int dupeWindowDays {30};   // automation only; MultiQSO/DupeWindowDays
+    // tweaks
+    int abandonCooldownMin {10};   // MultiQSO/AbandonCooldownMin; 0 = Off
+    bool slot3WhenNeeded {false};  // MultiQSO/Slot3WhenNeeded; opt-in, default off
     bool showRecent {true};
     int recentCount {6};
     // alpha6: NOT persisted; always OFF at launch
@@ -82,6 +85,8 @@ namespace omnijt
 
     QListWidget * m_dupeSkip {nullptr};
     QComboBox * m_dupeWindow {nullptr};
+    QComboBox * m_cooldown {nullptr};
+    QCheckBox * m_slot3WhenNeeded {nullptr};
     QCheckBox * m_showRecent {nullptr};
     QCheckBox * m_clearSpot {nullptr};
     QSpinBox * m_recentCount {nullptr};
