@@ -32,3 +32,4 @@ add_executable (test_bwf_file test_bwf_file.cpp)
 target_link_libraries (test_bwf_file wsjt_qt wsjt_qtmm Qt5::Test Qt5::Multimedia)
 add_test (test_bwf_file test_bwf_file)
 add_subdirectory (unit/hrd)
+target_include_directories (test_emulate_split_transceiver PRIVATE ${CMAKE_BINARY_DIR})  # JTverse: find generated udp_export.h
