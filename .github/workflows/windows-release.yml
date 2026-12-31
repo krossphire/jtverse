@@ -1,0 +1,179 @@
+name: JTverse Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HAMLIB_SHA256: 8553bc6c5c6032e8debf99c017e98f58fed7e07e7c25d04815dc3e8bbe3304c7
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    outputs:
+      package: ${{ steps.package.outputs.package }}
+    steps:
+      - name: Preserve committed line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check version and documentation
+        shell: pwsh
+        run: python .github/release/package_windows.py --check-metadata
+
+      - name: Setup MSYS2 (UCRT64)
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: unzip
+
+      - name: Install pinned UCRT64 packages
+        run: |
+          set -euo pipefail
+          lock="$PWD/.github/release/msys2-ucrt64.lock"
+          mkdir -p /tmp/jtverse-msys-pkgs
+          fetch_pkg() {
+            curl -fsSL --retry 4 --retry-delay 3 \
+              "https://repo.msys2.org/mingw/ucrt64/$1" \
+              -o "/tmp/jtverse-msys-pkgs/$1"
+          }
+          export -f fetch_pkg
+          awk '{print $2}' "$lock" | xargs -n 1 -P 8 bash -c 'fetch_pkg "$1"' _
+          (cd /tmp/jtverse-msys-pkgs && sha256sum -c "$lock")
+          files=()
+          while read -r hash file; do
+            files+=("/tmp/jtverse-msys-pkgs/$file")
+          done < .github/release/msys2-ucrt64.lock
+          pacman -U --noconfirm "${files[@]}"
+
+          while read -r hash file; do
+            base="${file%-any.pkg.tar.zst}"
+            # Package files are <name>-<version>-<release>-any.pkg.tar.zst.
+            rest="${base%-*}"
+            name="${rest%-*}"
+            version="${base#"$name"-}"
+            actual="$(pacman -Q "$name")"
+            if [ "$actual" != "$name $version" ]; then
+              echo "Expected $name $version, found $actual" >&2
+              exit 1
+            fi
+          done < .github/release/msys2-ucrt64.lock
+
+      - name: Install Hamlib 4.7.2 (win64)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-w64-4.7.2.zip -o /tmp/hamlib.zip
+          echo "${HAMLIB_SHA256}  /tmp/hamlib.zip" | sha256sum -c -
+          rm -rf /c/hamlib /tmp/hamlib-extract
+          unzip -q /tmp/hamlib.zip -d /tmp/hamlib-extract
+          mv /tmp/hamlib-extract/hamlib-w64-4.7.2 /c/hamlib
+          cp -f /c/hamlib/lib/gcc/libhamlib.dll.a /c/hamlib/lib/libhamlib.dll.a
+          rm -rf /tmp/hamlib.zip /tmp/hamlib-extract
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          gcc --version | head -n 1
+          gfortran --version | head -n 1
+          UCRT_WIN=$(cygpath -m /ucrt64)
+          export PATH="$PATH:/c/hamlib/bin"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=cc \
+            -DCMAKE_CXX_COMPILER=c++ \
+            -DCMAKE_Fortran_COMPILER=gfortran \
+            -DCMAKE_PREFIX_PATH="C:/hamlib;${UCRT_WIN}" \
+            -DHamlib_INCLUDE_DIR="C:/hamlib/include" \
+            -DHamlib_LIBRARY="C:/hamlib/lib/libhamlib.dll.a" \
+            -DRIGCTL_EXE="C:/hamlib/bin/rigctl.exe" \
+            -DRIGCTLD_EXE="C:/hamlib/bin/rigctld.exe" \
+            -DRIGCTLCOM_EXE="C:/hamlib/bin/rigctlcom.exe" \
+            -DOMNIJT_APP_NAME=JTverse \
+            -DOMNIJT_VERSION="${JTVERSE_VERSION}" \
+            -DOMNIJT_RX_ONLY=OFF \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DWSJT_BUILD_MAP65=OFF \
+            -DWSJT_BUILD_UTILS=ON \
+            -DWSJT_CREATE_WINMAIN=ON \
+            -DWSJT_ENABLE_OMNIRIG=OFF \
+            -DWSJT_FOX_OTP=ON \
+            -DWSJT_GENERATE_DOCS=OFF \
+            -DWSJT_QDEBUG_IN_RELEASE=OFF \
+            -DWSJT_QDEBUG_TO_FILE=OFF \
+            -DWSJT_RIG_NONE_CAN_SPLIT=OFF \
+            -DWSJT_SHARED_RUNTIME=OFF \
+            -DWSJT_SKIP_MANPAGES=OFF \
+            -DWSJT_SOFT_KEYING=ON \
+            -DWSJT_TRACE_UDP=OFF \
+            -DWSJT_WERROR=OFF \
+            -DUPDATE_TRANSLATIONS=OFF
+          grep -E '^(OMNIJT_|WSJT_|CMAKE_BUILD_TYPE)' build/CMakeCache.txt
+          echo "JTVERSE_UCRT64=${UCRT_WIN}" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          cmake --build build --parallel --target wsjtx udp_daemon message_aggregator wsjtx_app_version jt9 wsprd fmtave fcal fmeasure
+
+      - name: Create single win64 zip and SHA256SUMS
+        id: package
+        shell: pwsh
+        run: |
+          python .github/release/package_windows.py --build build --ucrt64 "$env:JTVERSE_UCRT64" --hamlib C:/hamlib --output release-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "package=$env:JTVERSE_PACKAGE" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+
+      - name: Upload win64 zip and SHA256SUMS
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ env.JTVERSE_PACKAGE }}
+          path: |
+            release-dist/*.zip
+            release-dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  draft-release:
+    name: Create draft release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download release files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ${{ needs.build.outputs.package }}
+          path: release-dist
+
+      - name: Create draft and attach files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/release/draft_release.py release-dist
