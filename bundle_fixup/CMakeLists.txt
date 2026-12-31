@@ -143,8 +143,10 @@ if (APPLE OR WIN32)
     get_filename_component (usb_lib_dir ${Usb_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${usb_lib_dir})
 
-    get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH)
-    list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin)
+    if (Portaudio_LIBRARY) # JTVERSE-HOOK: bundle_fixup
+      get_filename_component (portaudio_lib_dir ${Portaudio_LIBRARY} PATH) # JTVERSE-HOOK: bundle_fixup
+      list (APPEND fixup_library_dirs ${portaudio_lib_dir}/../bin) # JTVERSE-HOOK: bundle_fixup
+    endif () # JTVERSE-HOOK: bundle_fixup
 
     get_filename_component (fftw_lib_dir ${FFTW3F_LIBRARY} PATH)
     list (APPEND fixup_library_dirs ${fftw_lib_dir})
@@ -197,3 +199,47 @@ if (APPLE OR WIN32)
 "
       #COMPONENT runtime
       )
+
+    set (gp_tool "objdump")	# we want MinGW tool - not MSVC (See GetPrerequisites.cmake)
+  endif (WIN32)
+
+  INSTALL (CODE "
+        get_filename_component (the_path \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${WSJT_PLUGIN_DESTINATION}\" REALPATH)
+        file (GLOB_RECURSE QTPLUGINS \"\${the_path}/*${CMAKE_SHARED_LIBRARY_SUFFIX}\")
+        include (BundleUtilities)
+        set (BU_CHMOD_BUNDLE_ITEMS ON)
+        set (gp_tool ${gp_tool})
+        # canonicalize path in install context
+        get_filename_component (the_exe ${fixup_exe} REALPATH)
+        fixup_bundle (\"\${the_exe}\" \"\${QTPLUGINS}\" \"${fixup_library_dirs}\")
+        if (APPLE)
+          # fixup_bundle may rewrite Mach-O load commands. Re-sign the bundle so
+          # dyld on newer macOS versions does not reject modified pages.
+          get_filename_component (bundle_macos_dir \"\${the_exe}\" DIRECTORY)
+          get_filename_component (bundle_contents_dir \"\${bundle_macos_dir}\" DIRECTORY)
+          get_filename_component (bundle_app \"\${bundle_contents_dir}\" DIRECTORY)
+          find_program (CODESIGN_EXECUTABLE codesign)
+          if (CODESIGN_EXECUTABLE)
+            message (STATUS \"Signing bundle with entitlements: ${CMAKE_SOURCE_DIR}/Darwin/entitlements.plist\")
+            execute_process (
+              COMMAND \"\${CODESIGN_EXECUTABLE}\" --force --deep --sign - --timestamp=none --entitlements \"${CMAKE_SOURCE_DIR}/Darwin/entitlements.plist\" \"\${bundle_app}\"
+              RESULT_VARIABLE _codesign_result
+              OUTPUT_VARIABLE _codesign_output
+              ERROR_VARIABLE _codesign_error
+            )
+            message (STATUS \"codesign result: \${_codesign_result}\")
+            if (_codesign_output)
+              message (STATUS \"codesign output: \${_codesign_output}\")
+            endif ()
+            if (_codesign_error)
+              message (STATUS \"codesign error: \${_codesign_error}\")
+            endif ()
+            if (NOT _codesign_result EQUAL 0)
+              message (FATAL_ERROR \"codesign failed for bundle '\${bundle_app}': \${_codesign_error}\")
+            endif ()
+          endif ()
+        endif ()"
+    #COMPONENT runtime
+    )
+endif (APPLE OR WIN32)
+
